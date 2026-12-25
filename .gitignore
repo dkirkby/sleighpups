@@ -1,0 +1,9 @@
+node_modules
+dist
+.DS_Store
+.claude
+
+# Kept out of the public repository: family photos and planning material
+*.jpeg
+*.jpg
+toboggan_simulator_3_hour_build_plan.md
