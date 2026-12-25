@@ -12,7 +12,7 @@ Every model and texture, and every sound but one, is generated in code. The exce
 ```bash
 npm install
 npm run dev      # play at the address it prints
-npm test         # physics, snowman, cloth, owl-path and difficulty tests
+npm test         # physics, route, bell, snowman, cloth, owl-path and difficulty tests
 npm run build    # type-check, then write a static site to dist/
 npm run preview  # serve dist/ locally
 ```
@@ -27,20 +27,31 @@ Every push to `main` is tested, built and published to GitHub Pages by `.github/
 | --- | --- | --- |
 | Lean | `A` `D` or `←` `→` | Hold the left or right side of the screen |
 | Boost (when charged) | `Space` | WOOF! button |
-| Restart | `R` | Ride again, at the finish |
+| Pause / resume | `P` or `Esc` | Pause button |
+| Restart | `R` | Pause, then Restart; or Ride again, at the finish |
 | Camera: high chase / low action | `C` | |
 | Mute / unmute | `M` | Mute button |
+
+Restarting puts the sled back at the top, where it waits until you start the ride. The game also pauses itself if you switch to another tab.
 
 Light arches charge the boost and light up the count (45 in all). Slalom gates add a little more.
 Whipping from side to side, hitting the fence or landing sideways costs stability. Run out and the sled wobbles and slows, but it always recovers.
 
 About 40 snowmen crowd the racing line, in new places every ride, and some stand right on it. A square hit bursts one into lumps and costs about a fifth of your speed plus some stability. A glancing blow costs less, cracks it into a few big pieces that fly off sideways, and shoves the sled the other way. A near miss may take an arm off. You can also jump clean over them.
 
+The snow is uneven: ruts, ice, drifts and small bumps nudge the sled about, so it needs steering even on the straights.
+
+The marked piste is not the only way down. Two hidden routes leave it and come back just before the village. Nothing points them out, so watch the fences. (Spoilers: `SIDE_ROUTES` in `src/config.ts`.)
+
 The pups swap seats every time you restart. Great horned owls drop by to fly alongside; they never touch the sled and cannot affect the run.
 
 ## Sound
 
 Browsers only allow sound after a click or key press, so it begins when you press Start. The button at the top right mutes it. Muting is not remembered: every visit starts with sound on.
+
+It is best on headphones or earbuds. Everything you hear comes from its own place around the camera: the bells and runners from the sled ahead, each dog from its seat, snowmen and light arches as you go by, owls from wherever they are flying. The gullies echo and the pines hush. If your AirPods have "Spatialize Stereo" or a similar effect turned on, switch it off for the game, which already does that job itself.
+
+The 25 sleigh bells are simulated. Each has a loose pellet inside that rings it on impact, so they jingle with speed, bumps and bends, float silently over a jump and crash on landing.
 
 ## Credits
 
@@ -54,7 +65,13 @@ The edited clips keep the same licences. Details are in `src/assets/owls/CREDITS
 ## Tuning
 
 - **Difficulty:** `CHALLENGE` in `src/config.ts` (arch and gate widths, weaving, penalties, how many snowmen and how close), plus `stabilityRegen` and `boostPerArch` in `PHYS`. `tests/difficulty.test.ts` prints how a simulated casual player does.
+- **Hidden routes:** `SIDE_ROUTES` in `src/config.ts` sets where they leave and rejoin, how far out they swing and where the gullies narrow. `src/track/SideRoute.ts` shapes the ground and `src/track/Rocks.ts` the rock.
+- **Snow surface:** `bumps` and `bumpKick` in `CHALLENGE` set the size of the small bumps and how hard they push; the look is `snowMaterial` in `src/track/TerrainBuilder.ts`.
 - **Scarves and light strings:** `CLOTH` in `src/config.ts`; scarf colours are in the `DOGS` table.
+- **Sleigh bells:** `BELLS` in `src/physics/Bells.ts` says where they hang, how big they are and which note each has; `buzz` and `wind` in the same file set how lively they are. Their loudness is in `ring` and their voice in `strike`, both in `src/fx/AudioEngine.ts`.
+- **3D sound:** `src/fx/Space.ts` handles direction, distance and echoes. `OPEN` and `ROCK` set how much echo there is on open snow and in the gullies.
+- **Sound mix:** `MIX` in `src/fx/Mixer.ts`. Wind and runners, bells and barks, knocks, and owls are each levelled separately, so a loud one never turns the others down; `gain` sets how loud each group is.
+- **Loading screen:** drawn in `index.html` so it shows at once; `src/ui/Loading.ts` lists the stages, what each one says and about how long it takes.
 - **Owls:** the bird itself, feather by feather, is in `src/entities/Owl.ts`; flight paths are in `src/entities/owlPaths.ts`. A test keeps them clear of the dogs, camera and arches.
 - **Snowmen:** how they break apart is in `src/physics/SnowBreak.ts`: a few hundred lumps of snow held by weak bonds that the sled ploughs through, or a few big fragments when it is only clipped. How many there are and how close they stand is `snowmanGap`, `snowmanClear` and `snowmanBlock` in `src/config.ts`.
 - **Northern lights and pines:** `src/track/Aurora.ts` and `src/track/Pines.ts`.

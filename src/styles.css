@@ -4,7 +4,7 @@ html, body { height: 100%; overflow: hidden; background: #14284a; overscroll-beh
 body { font: 700 16px/1.2 "Avenir Next Condensed", "Roboto Condensed", "Arial Narrow", "Segoe UI", sans-serif; color: var(--ink); -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
 #vignette { position: fixed; inset: 0; pointer-events: none; background: radial-gradient(ellipse at 50% 55%, transparent 55%, rgba(6, 16, 38, .5)); }
-#hud, #title, #finished { position: fixed; inset: 0; pointer-events: none; transition: opacity .35s; }
+#hud, #title, #finished, #ready, #paused { position: fixed; inset: 0; pointer-events: none; transition: opacity .35s; }
 #hud { text-shadow: 0 1px 2px rgba(8, 20, 45, .75), 0 0 10px rgba(8, 20, 45, .45); font-size: clamp(13px, 1.5vw, 21px); letter-spacing: .02em; }
 #hud svg { filter: drop-shadow(0 1px 3px rgba(8, 20, 45, .55)); }
 #hud > * { position: absolute; }
@@ -45,7 +45,8 @@ kbd { font: inherit; font-size: .8em; border: 1.500px solid currentColor; border
 .ready #boostbtn { opacity: 1; } .ready #boostbtn circle:first-child { fill: #d8432f; }
 .touch #boostbtn { display: block; } .touch .keys, .touch #boostline kbd { display: none; }
 
-#mute { position: fixed; right: max(2.600vw, env(safe-area-inset-right)); top: max(3vh, env(safe-area-inset-top)); z-index: 3; min-height: 32px; font: inherit; font-size: 13px; color: #fff; background: rgba(19, 41, 74, .45); border: 1.500px solid rgba(255, 255, 255, .55); border-radius: 2em; padding: .35em .9em; cursor: pointer; }
+#tools { position: fixed; right: max(2.600vw, env(safe-area-inset-right)); top: max(3vh, env(safe-area-inset-top)); z-index: 3; display: flex; gap: 8px; }
+#tools button { min-height: 32px; font: inherit; font-size: 13px; color: #fff; background: rgba(19, 41, 74, .45); border: 1.500px solid rgba(255, 255, 255, .55); border-radius: 2em; padding: .35em .9em; cursor: pointer; }
 
 .card { text-align: center; text-shadow: 0 2px 12px rgba(8, 20, 45, .7); }
 #title .card { position: absolute; left: 0; right: 0; top: 9vh; padding: 0 20px; }
@@ -57,19 +58,27 @@ h1 span:last-child { color: var(--warm); }
 #title .best { position: fixed; left: 0; right: 0; bottom: max(2.500vh, 10px); font-size: 15px; color: var(--warm); }
 #title .credit { position: fixed; left: 16px; bottom: max(2.500vh, 10px); max-width: 27vw; margin: 0; font-size: 11px; line-height: 1.4; opacity: .85; text-shadow: 0 1px 5px rgba(8, 20, 45, .9); }
 .credit a { color: inherit; pointer-events: auto; }
-#go, #again { font: inherit; font-size: clamp(19px, 1.900vw, 25px); color: #2a1503; background: var(--warm); border: 0; border-radius: 2em; padding: .65em 1.7em; cursor: pointer; pointer-events: auto; box-shadow: 0 0 34px rgba(255, 180, 80, .5), inset 0 -3px 0 rgba(140, 70, 0, .25); }
-#go:hover, #again:hover { background: #ffd48d; } button:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
-#finished { display: grid; place-items: center; }
-#finished .card { background: rgba(15, 33, 64, .8); border-radius: 22px; padding: 30px 44px; margin: 16px; box-shadow: 0 14px 60px rgba(5, 14, 34, .55); }
+#go, #again, #set-off, #resume, #anew { font: inherit; font-size: clamp(19px, 1.900vw, 25px); color: #2a1503; background: var(--warm); border: 0; border-radius: 2em; padding: .65em 1.7em; cursor: pointer; pointer-events: auto; box-shadow: 0 0 34px rgba(255, 180, 80, .5), inset 0 -3px 0 rgba(140, 70, 0, .25); }
+#go:hover, #again:hover, #set-off:hover, #resume:hover { background: #ffd48d; } button:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
+#finished, #paused { display: grid; place-items: center; }
+#finished .card, #paused .card { background: rgba(15, 33, 64, .8); border-radius: 22px; padding: 30px 44px; margin: 16px; box-shadow: 0 14px 60px rgba(5, 14, 34, .55); }
 h2 { font-size: clamp(25px, 3vw, 40px); } .big { font-size: clamp(50px, 7vw, 92px); line-height: 1.1; color: var(--warm); font-variant-numeric: tabular-nums; }
 dl { display: flex; gap: 30px; justify-content: center; margin: 12px 0 24px; } dt { font-size: 14px; font-weight: 600; opacity: .8; } dd { margin: 2px 0 0; font-size: 21px; white-space: nowrap; }
-#finished .how { margin-top: 14px; font-size: 14px; }
+#finished .how, #paused .how { margin-top: 14px; font-size: 14px; }
 
+#ready { text-align: center; text-shadow: 0 2px 12px rgba(8, 20, 45, .7); } #set-off { position: absolute; left: 50%; top: 27%; transform: translateX(-50%); }
+#ready .how { position: absolute; left: 0; right: 0; top: calc(27% + 74px); font-size: 15px; }
+#paused { background: rgba(10, 22, 46, .5); opacity: 0; visibility: hidden; } .paused #paused { opacity: 1; visibility: visible; }
+#paused button { display: block; width: 100%; margin-top: 16px; } #paused #anew { background: rgba(255, 255, 255, .14); color: #fff; box-shadow: inset 0 0 0 1.500px rgba(255, 255, 255, .6); } #paused #anew:hover { background: rgba(255, 255, 255, .26); }
+body:not([data-state=playing]) #pause, .paused #pause { display: none; } .paused #toast, .paused #boostbtn { opacity: 0; }
+.way { font-size: 18px; font-weight: 600; margin-top: 2px; }
+body:not([data-state=ready]) #ready, body[data-state=ready] #title, body[data-state=ready] #finished { opacity: 0; visibility: hidden; } body[data-state=ready] #boostbtn { display: none; }
 body[data-state=title] #hud, body[data-state=title] #finished, body[data-state=playing] #title, body[data-state=playing] #finished, body[data-state=finished] #title { opacity: 0; visibility: hidden; }
 body[data-state=finished] .lean, body[data-state=finished] #boostbtn, body[data-state=finished] .status { display: none; }
 #fatal { position: fixed; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; font-size: 20px; }
 
 @media (max-width: 640px) {
+  #tools button { font-size: 12px; padding: .3em .75em; }
   #title .credit { left: 16px; right: 16px; max-width: none; text-align: center; bottom: 6px; font-size: 10px; } #title .best { bottom: 38px; } #title .how { bottom: 66px; } #title #go { bottom: 134px; }
   .progress { width: auto; left: 128px; right: 16px; transform: none; top: calc(max(3vh, env(safe-area-inset-top)) + 42px); }
   .progress p { font-size: 12px; } #finished .card { padding: 24px 22px; } dl { gap: 18px; } dd { font-size: 17px; }
@@ -82,4 +91,4 @@ body[data-state=finished] .lean, body[data-state=finished] #boostbtn, body[data-
 /* Leave the dogs and the big tree in view beside the results. */
 @media (min-aspect-ratio: 6/5) { #finished { justify-items: end; padding-right: 5vw; } }
 @media (max-aspect-ratio: 6/5) { #finished { align-items: start; padding-top: 17vh; } }
-#mute.muted { background: var(--warm); color: #2a1503; border-color: transparent; }
+#tools #mute.muted { background: var(--warm); color: #2a1503; border-color: transparent; }

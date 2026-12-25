@@ -1,5 +1,7 @@
-import { CHALLENGE, HEADING_KEYS, Key, MOGULS, RAMPS, SLALOMS, SLOPE_KEYS, TRACK } from '../config';
+import { CHALLENGE, HEADING_KEYS, Key, MOGULS, RAMPS, SIDE_ROUTES, SLALOMS, SLOPE_KEYS, TRACK } from '../config';
 import { clamp, lerp, noise2, smoothstep } from '../utils';
+import { Line } from './Line';
+import { SideRoute } from './SideRoute';
 
 const S_MIN = -90;
 const S_MAX = 2990;
@@ -14,29 +16,18 @@ function keyed(keys: Key[], s: number) {
   return keys[keys.length - 1][1];
 }
 
-export interface Arch { s: number; lat: number }
-export interface Gate { s: number; lat: number; gap: number }
-export interface Centre { x: number; y: number; z: number; heading: number; curv: number; slope: number }
-
 /**
- * The downhill line, tabulated every metre of arc length by integrating heading and gradient.
+ * The groomed piste, tabulated every metre of arc length by integrating heading and gradient.
  * Integrating (rather than fitting control points) keeps `s` a true distance and curvature exact.
- *
- * Track frame: `s` along the run, `lat` metres right of centre. Downhill is broadly -z.
+ * It also knows the shape of the whole valley, hidden side routes included.
  */
-export class Track {
-  readonly n = S_MAX - S_MIN + 1;
-  private x = new Float64Array(this.n);
-  private y = new Float64Array(this.n);
-  private z = new Float64Array(this.n);
-  private th = new Float64Array(this.n);
-  private k = new Float64Array(this.n);
-  private g = new Float64Array(this.n);
+export class Track extends Line {
   private wide = new Float64Array(this.n);
-  readonly arches: Arch[] = [];
-  readonly gates: Gate[] = [];
+  readonly ramps = RAMPS; readonly moguls = MOGULS;
+  readonly sides: SideRoute[] = [];
 
   constructor() {
+    super(S_MIN, S_MAX - S_MIN + 1);
     const { x, y, z, th, k, g, wide, n } = this;
     const rad = Math.PI / 180;
     for (let i = 0; i < n; i++) {
@@ -70,6 +61,7 @@ export class Track {
         this.gates.push({ s, lat: this.idealLat(s), gap: CHALLENGE.gateGap });
       }
     }
+    SIDE_ROUTES.forEach((spec, i) => this.sides.push(new SideRoute(this, spec, i)));
   }
 
   /** The racing line that arches, slalom gates and ramps are all laid out along. */
@@ -86,35 +78,28 @@ export class Track {
     return lerp(lat, 0, smoothstep(2090, 2150, s));
   }
 
-  private at(a: Float64Array, s: number) {
-    const f = clamp(s - S_MIN, 0, this.n - 1.001);
-    const i = Math.floor(f);
-    return a[i] + (a[i + 1] - a[i]) * (f - i);
-  }
-  heading(s: number) { return this.at(this.th, s); }
-  curvature(s: number) { return this.at(this.k, s); }
-  slope(s: number) { return this.at(this.g, s); }
-  /** Cross-slope gradient; positive drops toward the right, supporting a right turn. */
-  bank(s: number) { return clamp(this.at(this.k, s) * 20, -0.28, 0.28); }
-
-  centre(s: number): Centre {
-    return {
-      x: this.at(this.x, s), y: this.at(this.y, s), z: this.at(this.z, s),
-      heading: this.heading(s), curv: this.curvature(s), slope: this.slope(s),
-    };
-  }
+  halfWidth() { return TRACK.halfWidth; }
+  progress(s: number) { return s; }
 
   /** Snow height (no ramps) in the track frame, relative to the centre line at `s`. */
   private profile(s: number, lat: number) {
     const a = Math.abs(lat);
     let h = -this.bank(s) * clamp(lat, -9, 9);
-    h += 1.0 * smoothstep(4.9, 8.6, a);
+    // Snow thrown to the sides by the groomer, never quite evenly.
+    const side = Math.sign(lat) * 6, heap = noise2(s * 0.052, side) + 0.6 * noise2(s * 0.19, side + 2);
+    h += (1 + 0.13 * heap) * smoothstep(4.9 + 0.35 * heap, 8.6, a);
     for (const m of MOGULS) {
       if (s < m.s0 || s > m.s1) continue;
       const env = smoothstep(m.s0, m.s0 + 14, s) * (1 - smoothstep(m.s1 - 14, m.s1, s)) * (1 - smoothstep(5, 9, a));
       h += m.amp * env * (1 - Math.cos(((s - m.s0) / m.wl) * Math.PI * 2 + Math.sin(lat * 0.35) * 0.9));
     }
-    h += 0.05 * noise2(s * 0.17, lat * 0.22 + 7) * (1 - smoothstep(9, 14, a));
+    // Rolls and hollows worn by the traffic, then lumps underfoot.
+    const worn = 1 - smoothstep(9, 14, a), calm = smoothstep(18, 45, s) * (1 - smoothstep(TRACK.length - 60, TRACK.length - 10, s));
+    h += (0.13 * noise2(s * 0.082, lat * 0.15 + 7) + 0.05 * noise2(s * 0.23, lat * 0.34 + 7)) * worn;
+    if (a < 8.5 && calm > 0) {
+      let clear = calm * (1 - smoothstep(6.5, 8.5, a)); for (const r of RAMPS) clear *= 1 - smoothstep(r.s - 9, r.s - 4, s) * (1 - smoothstep(r.s + r.len + 2, r.s + r.len + 6, s));
+      if (clear > 0) h += clear * this.bumps(s, lat, CHALLENGE.bumps);
+    }
     return h;
   }
 
@@ -134,38 +119,19 @@ export class Track {
     return this.at(this.y, s) + this.profile(s, lat) + this.rampHeight(s, lat);
   }
 
-  /** Track frame to world, at a given world height. */
-  toWorld(s: number, lat: number, y = this.surface(s, lat)) {
-    const th = this.heading(s);
-    return { x: this.at(this.x, s) + Math.cos(th) * lat, y, z: this.at(this.z, s) + Math.sin(th) * lat };
-  }
-
-  /** Distance along the run whose centre line has this z. z is strictly decreasing in s. */
-  sAtZ(z: number) {
-    let lo = 0, hi = this.n - 1;
-    while (hi - lo > 1) {
-      const m = (lo + hi) >> 1;
-      if (this.z[m] > z) lo = m; else hi = m;
-    }
-    return S_MIN + lo + clamp((this.z[lo] - z) / (this.z[lo] - this.z[hi]), 0, 1);
-  }
-
-  /** World to track frame. Only meaningful within ~50 m of the line. */
-  project(x: number, z: number) {
-    let s = this.sAtZ(z);
-    let lat = 0;
-    for (let i = 0; i < 5; i++) {
-      const c = this.centre(s);
-      const dx = x - c.x, dz = z - c.z;
-      const along = dx * Math.sin(c.heading) - dz * Math.cos(c.heading);
-      lat = dx * Math.cos(c.heading) + dz * Math.sin(c.heading);
-      s = clamp(s + along / Math.max(0.35, 1 - c.curv * lat), S_MIN, S_MAX);
-    }
-    return { s, lat };
-  }
-
-  /** Snow height anywhere in the valley (no ramps). Also returns the track frame for shading. */
+  /** Snow height anywhere in the valley (no ramps), with the piste's own frame and what the ground is like. */
   terrain(x: number, z: number) {
+    const t = this.piste(x, z);
+    for (const side of this.sides) {
+      const q = side.shape(x, z); if (!q?.weight) continue;
+      const w = q.weight * smoothstep(9, 15, Math.abs(t.lat)); // the piste keeps its own shape
+      return { ...t, y: lerp(t.y, q.y, w), rock: q.rock * w, shade: q.shade * w, side, sideS: q.s, sideLat: q.lat };
+    }
+    return { ...t, rock: 0, shade: 0, side: undefined as SideRoute | undefined, sideS: 0, sideLat: 0 };
+  }
+
+  /** The valley as it would be with only the piste in it. */
+  piste(x: number, z: number) {
     const s0 = this.sAtZ(z);
     const u = x - this.at(this.x, s0);
     const au = Math.abs(u);

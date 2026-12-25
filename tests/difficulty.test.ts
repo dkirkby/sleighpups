@@ -13,4 +13,5 @@ it('challenges a casual player without beating them', () => {
   expect(a.missed).toBeLessThan(a.targets * 0.25);
   expect(a.snowmen).toBeGreaterThan(7); expect(a.snowmen).toBeLessThan(15); // of about 38
   expect(a.wobbles).toBeLessThan(2);
+  expect(a.strayed).toBe(0); // the hidden routes have to be looked for
 });

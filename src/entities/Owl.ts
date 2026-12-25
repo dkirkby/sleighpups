@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { Line } from '../track/Line';
 import type { Track } from '../track/TrackSpline';
 import { clamp, damp, mulberry32, noise2, smoothstep } from '../utils';
 import { sculpt } from './fur';
@@ -138,7 +139,7 @@ function grow() {
     { a: [0, 0.004, -0.13], b: [0, 0, 0.06], ra: 0.082, rb: 0.076 }, { a: [0, 0, 0.06], b: [0, 0.016, 0.24], ra: 0.074, rb: 0.022 }, { a: [0, -0.034, -0.09], ra: 0.07 }, { a: [0, 0.018, -0.18], ra: 0.066 },
     { a: [0.05, 0.022, -0.09], ra: 0.05 }, { a: [-0.05, 0.022, -0.09], ra: 0.05 }, { a: [0.032, -0.052, 0.07], b: [0.03, -0.05, 0.17], ra: 0.03, rb: 0.017 }, { a: [-0.032, -0.052, 0.07], b: [-0.03, -0.05, 0.17], ra: 0.03, rb: 0.017 },
   ], { fur: 0, blend: 0.05, cell: 0.0125 });
-  const head = sculpt([{ a: [0, 0.012, 0.004], ra: 0.079 }, { a: [0, 0.0, 0.05], ra: 0.066 }, { a: [0.038, -0.002, -0.022], ra: 0.054 }, { a: [-0.038, -0.002, -0.022], ra: 0.054 }, { a: [0, -0.032, -0.03], ra: 0.044 }], { fur: 0, blend: 0.03, cell: 0.0058 });
+  const head = sculpt([{ a: [0, 0.012, 0.004], ra: 0.079 }, { a: [0, 0.0, 0.05], ra: 0.066 }, { a: [0.038, -0.002, -0.022], ra: 0.054 }, { a: [-0.038, -0.002, -0.022], ra: 0.054 }, { a: [0, -0.032, -0.03], ra: 0.044 }], { fur: 0, blend: 0.03, cell: 0.0064 });
   const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
   const bodyPlumes = clothe(body, 0.0195, 5, (p, n) => {
     const flow = V(p.x * 0.4, -0.05, 1), under = n.y + noise2(p.x * 30, p.z * 24) * 0.12;
@@ -247,13 +248,18 @@ export class Owl {
     this.wings.instanceMatrix.needsUpdate = true; this.look.needsUpdate = true;
   }
 
-  fly(track: Track, sled: { s: number; lat: number; y: number }, want: Rel, look: THREE.Vector3, dt: number) {
+  private rise = 0;
+  fly(track: Track, line: Line, sled: { s: number; lat: number; y: number }, want: Rel, look: THREE.Vector3, dt: number) {
     const ease = this.fresh ? 1 : 1 - Math.exp(-dt * 3.4), r = this.rel;
     r.ahead += (want.ahead - r.ahead) * ease; r.right += (want.right - r.right) * ease; r.up += (want.up - r.up) * ease;
     // Close in, hold station with the sled itself, jumps and all; far out, follow the valley.
-    const near = clamp(1 - Math.abs(r.ahead) / 34, 0, 1), s = sled.s + r.ahead, lat = r.right + sled.lat * near;
-    const w = track.toWorld(s, lat, 0), snow = track.terrain(w.x, w.z).y, hop = Math.max(0, sled.y - track.surface(sled.s, sled.lat));
-    const x = w.x, y = snow + r.up + hop * near * 0.7, z = w.z;
+    const near = clamp(1 - Math.abs(r.ahead) / 34, 0, 1), s = sled.s + r.ahead, lat0 = r.right + sled.lat * near;
+    // Between trees or rock walls there is no room beside the sled: draw in, and fly higher instead.
+    const room = Math.max(1.2, line.halfWidth(sled.s) - 1), over = line === track ? 0 : Math.max(0, Math.abs(lat0) - room) * near, lat = lat0 - Math.sign(lat0) * over;
+    const w = line.toWorld(s, lat, 0), bed = line.centre(s).y, land = track.terrain(w.x, w.z).y - bed;
+    // Over broken ground, follow its general height rather than every ledge.
+    this.rise = line === track || this.fresh ? land : damp(this.rise, land * (1 - near), 2.5, dt);
+    const hop = Math.max(0, sled.y - line.surface(sled.s, sled.lat)), x = w.x, z = w.z, y = bed + Math.max(this.rise + r.up + over * 0.75, line === track ? -99 : land + 1.6) + hop * near * 0.7;
     if (this.fresh) { this.pos.set(x, y, z); this.fresh = false; }
     const vx = (x - this.pos.x) / dt, vy = (y - this.pos.y) / dt, vz = (z - this.pos.z) / dt, k = 1 - Math.exp(-dt * 6);
     this.pos.set(x, y, z);

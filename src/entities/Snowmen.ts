@@ -29,9 +29,10 @@ function lump(seed: number) {
   }
   g.computeVertexNormals(); return g;
 }
+let globe: THREE.BufferGeometry | undefined;
 /** One big fragment: its share of the ball, bounded by the ball's own skin and by rough cracks. */
 function fragment(v: number, n: number) {
-  const all = CRACKS[v], me = all[n], b = BALLS[me.ball], g = smooth(new THREE.IcosahedronGeometry(1, 14)), P = g.attributes.position, seed = v * 9 + n * 4;
+  const all = CRACKS[v], me = all[n], b = BALLS[me.ball], g = (globe ??= smooth(new THREE.IcosahedronGeometry(1, 11))).clone(), P = g.attributes.position, seed = v * 9 + n * 4;
   for (let i = 0; i < P.count; i++) {
     const x = P.getX(i), y = P.getY(i), z = P.getZ(i), l = Math.hypot(x, y, z), d = [x / l, y / l, z / l], c = [me.x, me.y - b.y, me.z], dot = d[0] * c[0] + d[1] * c[1] + d[2] * c[2];
     let t = -dot + Math.sqrt(dot * dot + b.r * b.r - c[0] ** 2 - c[1] ** 2 - c[2] ** 2) + b.r * 0.03 * noise2(x * 5 + seed, y * 5 + z * 3);
@@ -118,7 +119,7 @@ export class Snowmen {
   place(men: readonly Snowman[]) {
     this.clear(); for (const m of this.men) this.group.remove(m.root);
     this.men = men.map((m, i) => {
-      const look = (i * 7 + Math.floor(m.s)) % LOOKS, root = new THREE.Group(), w = this.track.toWorld(m.s, m.lat), yaw = -this.track.heading(m.s) + m.turn, torso = BALLS[1];
+      const look = (i * 7 + Math.floor(m.s)) % LOOKS, root = new THREE.Group(), line = m.line ?? this.track, w = line.toWorld(m.s, m.lat), yaw = -line.heading(m.s) + m.turn, torso = BALLS[1];
       const add = (g: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, rz = 0, ry = 0) => { const e = new THREE.Mesh(g, mat); e.position.set(x, y, z); e.rotation.set(0, ry, rz); e.castShadow = true; root.add(e); return e; };
       add(this.looks[look].body, this.cloth, 0, 0, 0).receiveShadow = true;
       const arms = [-1, 1].map((sd) => add(this.armG, this.cloth, sd * (torso.r + 0.26), torso.y + 0.2, 0, sd * 0.5, sd < 0 ? Math.PI : 0));
@@ -156,7 +157,9 @@ export class Snowmen {
   /** Substeps slide the sled from where it was to where it is, so nothing is skipped over at speed. */
   update(dt: number, sled: THREE.Object3D, vel: THREE.Vector3, dogs: readonly THREE.Vector4[], cam: THREE.Vector3) {
     this.powder.update(dt); if (dt <= 0) return;
-    for (const m of this.men) m.root.position.distanceToSquared(cam) > 170 ** 2 ? m.root.traverse((e) => { e.castShadow = false; }) : m.root.children[0].castShadow || m.root.traverse((e) => { e.castShadow = true; });
+    // Those too far off to make out are taken out of the scene altogether.
+    for (const m of this.men) { const away = m.root.position.distanceToSquared(cam) > 290 ** 2; if (away !== !m.root.parent) { if (away) this.group.remove(m.root); else this.group.add(m.root); } }
+    for (const m of this.men) m.root.position.distanceToSquared(cam) > 110 ** 2 ? m.root.traverse((e) => { e.castShadow = false; }) : m.root.children[0].castShadow || m.root.traverse((e) => { e.castShadow = true; });
     for (const m of this.men) if (m.rock) {
       m.age += dt; const a = m.rock * Math.exp(-m.age * 2.6) * Math.sin(m.age * 11), q = m.root; q.rotation.set(Math.cos(m.tilt) * a, m.yaw, -Math.sin(m.tilt) * a, 'YXZ'); if (m.age > 2.2) m.rock = 0;
     }

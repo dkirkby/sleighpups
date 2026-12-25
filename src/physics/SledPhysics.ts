@@ -1,4 +1,6 @@
 import { CHALLENGE, PHYS, RAMPS, TRACK } from '../config';
+import type { Line, Obstacle } from '../track/Line';
+import type { SideRoute } from '../track/SideRoute';
 import type { Track } from '../track/TrackSpline';
 import { clamp, damp, mulberry32, Spring } from '../utils';
 import { BALLS } from './SnowBreak';
@@ -14,18 +16,26 @@ export type SledEvent =
   | { type: 'snowman'; index: number; speed: number; bite: number; side: number }
   /** Passed close enough to catch an arm. */
   | { type: 'brush'; index: number; side: number }
+  /** Ran into a tree or boulder on a side route. */
+  | { type: 'knock'; what: Obstacle; side: number; impact: number }
+  /** Crossed onto a side route, or back to the piste. */
+  | { type: 'line'; line: Line }
   | { type: 'boost' }
   | { type: 'wobble' }
   | { type: 'finish' };
 
-/** `turn` is how far it faces away from straight uphill. */
-export interface Snowman { s: number; lat: number; turn: number; down: boolean; brushed?: boolean }
+/** `turn` is how far it faces away from straight uphill. `line` is the way down it stands on, the piste if not given. */
+export interface Snowman { s: number; lat: number; turn: number; down: boolean; brushed?: boolean; line?: Line }
 /** Half the sled's width, and how far its prow and tail reach. */
 const BEAM = 0.56, PROW = 1.8, TAIL = 1.75;
 export interface SledInput { steer: number; boost: boolean }
 
-/** Deterministic toboggan solver in the track frame, stepped at a fixed rate. */
+/** Deterministic toboggan solver in the frame of the line it is on, stepped at a fixed rate. */
 export class SledPhysics {
+  /** The way down the sled is on: the piste, or one of its side routes. `s` and `lat` are measured on it. */
+  line: Line;
+  /** The side route ridden this time, once properly on it. */
+  detour?: SideRoute;
   s = 0; lat = 0; v = 0; latV = 0;
   y = 0; vy = 0;
   latAcc = 0; vertAcc = 0; fwdAcc = 0;
@@ -45,7 +55,10 @@ export class SledPhysics {
   private nextGate = 0;
   private prevH = 0;
 
-  constructor(readonly track: Track, seed = 1) { this.deal(seed); this.reset(); }
+  constructor(readonly track: Track, seed = 1) { this.line = track; this.deal(seed); this.reset(); }
+
+  /** Distance down the mountain, whichever way it is going. */
+  get progress() { return this.line.progress(this.s); }
 
   /** Scatter snowmen afresh. Most crowd the racing line; some stand right on it, but only
    * where there is time to swerve and get back for the next arch. None are near a ramp. */
@@ -71,9 +84,15 @@ export class SledPhysics {
         }
       }
     }
+    // Side routes have a few of their own, some of them in the narrowest places.
+    for (const line of t.sides) for (let s = 130 + rnd() * 40; s < line.length - 120; s += CHALLENGE.snowmanGap * (1 + rnd() * 0.9)) {
+      if (line.obstacles.some((o) => Math.abs(o.s - s) < 9)) continue;
+      this.snowmen.push({ s, lat: (rnd() - 0.5) * 2 * Math.max(0.3, line.halfWidth(s) - 1.5), turn: (rnd() - 0.5) * 0.9, down: false, line });
+    }
   }
 
   reset() {
+    this.line = this.track; this.detour = undefined; for (const l of this.track.sides) for (const o of l.obstacles) o.hit = false;
     this.s = 0; this.lat = 0; this.v = 0; this.latV = 0;
     this.y = this.prevH = this.track.surface(0, 0); this.vy = 0;
     this.latAcc = this.vertAcc = this.fwdAcc = 0;
@@ -86,19 +105,43 @@ export class SledPhysics {
   }
 
   /** Jump to a point on the run (debug and tests). */
-  placeAt(s: number, v = 19) {
-    this.reset();
-    this.s = s; this.v = v; this.lat = this.track.idealLat(s);
-    this.y = this.prevH = this.track.surface(s, this.lat);
-    this.vy = -this.track.slope(s) * v;
-    this.nextArch = this.track.arches.filter((a) => a.s < s).length;
-    this.nextGate = this.track.gates.filter((g) => g.s < s).length;
+  placeAt(s: number, v = 19, line: Line = this.track) {
+    this.reset(); this.line = line;
+    this.s = s; this.v = v; this.lat = line.idealLat(s);
+    this.y = this.prevH = line.surface(s, this.lat);
+    this.vy = -line.slope(s) * v; this.skipTo(this.progress);
+  }
+  private skipTo(s: number) { this.nextArch = this.track.arches.filter((a) => a.s < s).length; this.nextGate = this.track.gates.filter((g) => g.s < s).length; }
+
+  /** Carry on along another line from exactly where the sled is, heading the way it was. */
+  private cross(to: Line, s: number, lat: number) {
+    const turn = this.line.heading(this.s) - to.heading(s), c = Math.cos(turn), n = Math.sin(turn), { v, latV } = this;
+    this.v = v * c - latV * n; this.latV = latV * c + v * n; this.yaw += turn;
+    this.line = to; this.s = s; this.lat = lat; this.prevH = to.surface(s, lat);
+    if (to === this.track) this.skipTo(s);
+    this.events.push({ type: 'line', line: to });
+  }
+  /** Change lines where a side route leaves or joins the piste. */
+  private follow() {
+    const { track, line } = this;
+    if (line === track) {
+      for (const side of track.sides) {
+        if (this.s < side.spec.from - 20 || this.s > side.spec.from + 90 || this.lat * side.side < 7) continue;
+        const w = track.toWorld(this.s, this.lat, 0), q = side.project(w.x, w.z);
+        if (q.s > 0 && Math.abs(q.lat) < side.halfWidth(q.s)) return this.cross(side, q.s, q.lat);
+      }
+      return;
+    }
+    const side = line as SideRoute; if (this.s > 140) this.detour = side;
+    if (this.s > 95 && this.s < side.length) return;
+    const w = side.toWorld(this.s, this.lat, 0), q = track.project(w.x, w.z);
+    if (this.s >= side.length || Math.abs(q.lat) < 6.2) this.cross(track, q.s, q.lat);
   }
 
   launch() { this.v = PHYS.startSpeed; }
 
   step(input: SledInput) {
-    const dt = PHYS.dt, t = this.track;
+    const dt = PHYS.dt; let t = this.line;
     const racing = !this.finished;
     if (racing) this.time += dt;
 
@@ -151,10 +194,18 @@ export class SledPhysics {
       la = la * 0.35 + this.lean * PHYS.steer * 0.3 - this.latV * 0.5;
     }
     this.latV += la * dt;
+    // A lump under one runner twists the sled off line.
+    if (this.grounded && this.v > 4) {
+      const lump = (t.bumps(this.s + 1.1, this.lat + 0.45) - t.bumps(this.s + 1.1, this.lat - 0.45)) * CHALLENGE.bumpKick;
+      this.latV -= lump * this.v * dt; this.yaw -= lump * 2.2 * dt;
+    }
     this.lat += this.latV * dt;
-    if (Math.abs(this.lat) > TRACK.halfWidth) {
+    if (racing) { this.follow(); t = this.line; }
+    this.bump(dt);
+    const edge = t.halfWidth(this.s);
+    if (Math.abs(this.lat) > edge) {
       const side = Math.sign(this.lat), impact = Math.max(0, this.latV * side);
-      this.lat = side * TRACK.halfWidth;
+      this.lat = side * edge;
       if (impact > 0) this.latV = -side * Math.max(impact * 0.45, 0.6);
       if (impact > 1.2) {
         this.v *= 1 - Math.min(0.16, impact * 0.025);
@@ -194,7 +245,7 @@ export class SledPhysics {
         this.grounded = false;
         this.airTime += dt;
       }
-      if (RAMPS.some((r) => sWas < r.s + r.len && this.s >= r.s + r.len) && this.y - h > 0.35) this.events.push({ type: 'jump' });
+      if (t.ramps.some((r) => sWas < r.s + r.len && this.s >= r.s + r.len) && this.y - h > 0.35) this.events.push({ type: 'jump' });
     }
     this.vertAcc = (this.vy - vyWas) / dt;
 
@@ -215,8 +266,28 @@ export class SledPhysics {
     if (racing) this.checkObjectives();
   }
 
+  private last = 0;
+  /** Trees and boulders: a hard knock, then the sled is shouldered round them. */
+  private bump(dt: number) {
+    const was = this.last; this.last = this.s;
+    for (const what of this.line.obstacles) {
+      const fwd = what.s - this.s, right = what.lat - this.lat; if (fwd > PROW + what.r || fwd < -TAIL - what.r) continue;
+      const gap = Math.max(0, fwd - PROW, -TAIL - fwd), need = BEAM + Math.sqrt(Math.max(0, what.r * what.r - gap * gap)), side = Math.sign(right) || 1;
+      if (Math.abs(right) >= need || this.y - this.line.surface(this.s, this.lat) > (what.kind === 'pine' ? 5 : what.r * 1.3)) continue;
+      const square = clamp((need - Math.abs(right)) / need, 0, 1);
+      if (!what.hit) {
+        what.hit = true; const impact = this.v * (0.35 + 0.65 * square);
+        this.stability -= CHALLENGE.treeCost * (0.5 + 0.5 * square); this.v = Math.max(4, this.v * (0.82 - 0.4 * square)); this.latV = -side * (2 + 2 * square); this.roll.v += side * 2.4;
+        this.events.push({ type: 'knock', what, side, impact });
+      }
+      this.lat = what.lat - side * Math.min(need, Math.abs(right) + 9 * dt);
+      if (Math.abs(what.lat - this.lat) < need - 0.02 && was < this.s && this.s - was < 1) this.s = was; // held until it is past the corner
+    }
+    this.last = this.s;
+  }
+
   private updateAttitude(cross: number, dt: number) {
-    const t = this.track;
+    const t = this.line;
     const wob = this.wobbleT > 0 ? Math.sin(this.wobbleT * 17) * Math.min(1, this.wobbleT) : 0;
     this.yaw = damp(this.yaw, Math.atan2(this.latV, Math.max(this.v, 6)) * 1.15 + this.lean * 0.1 + wob * 0.3, 11, dt);
     let pitch: number, roll: number;
@@ -238,12 +309,15 @@ export class SledPhysics {
 
   private checkObjectives() {
     const { arches, gates } = this.track;
+    // No arches off the piste, but fresh powder has the pups raring to go.
+    if (this.line !== this.track) this.boost = Math.min(100, this.boost + PHYS.boostOffPiste * PHYS.dt);
     for (const [index, m] of this.snowmen.entries()) {
+      if ((m.line ?? this.track) !== this.line) continue;
       const ds = m.s - this.s, dl = m.lat - this.lat; if (m.down || Math.abs(ds) > 3 || Math.abs(dl) > 3) continue;
       // Where the snowman is as seen from the sled, which may be sliding a little sideways.
       const c = Math.cos(this.yaw), n = Math.sin(this.yaw), fwd = ds * c + dl * n, right = dl * c - ds * n, side = Math.sign(right) || 1;
       const gap = Math.hypot(Math.max(0, fwd - PROW, -TAIL - fwd), Math.max(0, Math.abs(right) - BEAM));
-      const reach = snowmanReach(this.y - this.track.surface(this.s, this.lat)); if (!reach) continue;
+      const reach = snowmanReach(this.y - this.line.surface(this.s, this.lat)); if (!reach) continue;
       if (gap > reach) {
         if (!m.brushed && gap < reach + 0.4 && fwd < PROW - 0.4) { m.brushed = true; this.events.push({ type: 'brush', index, side }); }
         continue;
@@ -254,6 +328,7 @@ export class SledPhysics {
       this.latV -= side * CHALLENGE.snowmanKick * Math.sqrt(1 - bite) * force; this.roll.v += side * 1.6 * (1 - bite);
       this.events.push({ type: 'snowman', index, speed: this.v, bite, side });
     }
+    if (this.line !== this.track) return;
     while (this.nextArch < arches.length && this.s >= arches[this.nextArch].s) {
       const index = this.nextArch++;
       const hit = Math.abs(this.lat - arches[index].lat) < CHALLENGE.archHit;
@@ -280,9 +355,15 @@ export function snowmanReach(h: number) {
 
 /** Where to aim so as to pass any snowman just ahead, keeping to whichever side is nearer `want`. */
 export function dodge(p: SledPhysics, want: number, look = 1.15, room = 1.55) {
+  const edge = p.line.halfWidth(p.s);
+  for (const o of p.line.obstacles) {
+    const need = o.r + 1.05; if (o.s < p.s - 1.5 || o.s > p.s + p.v * (look + 0.15) || Math.abs(o.lat - want) >= need) continue;
+    let side = want >= o.lat ? 1 : -1; if (Math.abs(o.lat + side * need) > edge - 0.3) side = -side; return o.lat + side * need;
+  }
   for (const m of p.snowmen) {
+    if ((m.line ?? p.track) !== p.line) continue;
     if (m.down || m.s < p.s - 1.5 || m.s > p.s + p.v * look || Math.abs(m.lat - want) >= room) continue;
-    let side = want >= m.lat ? 1 : -1; if (Math.abs(m.lat + side * room) > TRACK.halfWidth - 0.6) side = -side; return m.lat + side * room;
+    let side = want >= m.lat ? 1 : -1; if (Math.abs(m.lat + side * room) > edge - 0.6) side = -side; return m.lat + side * room;
   }
   return want;
 }
@@ -290,7 +371,7 @@ export function dodge(p: SledPhysics, want: number, look = 1.15, room = 1.55) {
 /** Follows the racing line. Used by tests and the ?auto demo mode. */
 export function autopilot(p: SledPhysics): SledInput {
   const ahead = p.s + p.v * 0.55;
-  const want = dodge(p, p.track.idealLat(ahead));
-  const hold = (p.track.curvature(ahead) * p.v * p.v * 0.45) / PHYS.steer;
+  const want = dodge(p, p.line.idealLat(ahead));
+  const hold = (p.line.curvature(ahead) * p.v * p.v * 0.45) / PHYS.steer;
   return { steer: clamp((want - p.lat) * 0.55 - p.latV * 0.16 + hold, -1, 1), boost: true };
 }

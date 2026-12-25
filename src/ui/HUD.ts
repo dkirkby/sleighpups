@@ -26,6 +26,7 @@ export class HUD {
   private toastT = 0;
   onStart = () => {};
   onRestart = () => {};
+  onPause = () => {};
   onMute = () => false;
 
   constructor(private touch: boolean, best: number | null) {
@@ -54,11 +55,16 @@ export class HUD {
     this.$('title').innerHTML = `<div class="card"><h1><span>Sleigh</span> <span>Pups</span></h1>
         <p class="tag">Bear, Daisy and LuLu are going to the village.</p>
         <button type="button" id="go">Start the ride</button>
-        <p class="how">${touch ? 'Hold the left or right side of the screen to lean. Tap WOOF! when it glows to boost.' : '<kbd>A</kbd> <kbd>D</kbd> or <kbd>←</kbd> <kbd>→</kbd> lean &nbsp; <kbd>SPACE</kbd> boost &nbsp; <kbd>C</kbd> camera &nbsp; <kbd>R</kbd> restart &nbsp; <kbd>M</kbd> mute'}</p>
+        <p class="how">${touch ? 'Hold the left or right side of the screen to lean. Tap WOOF! when it glows to boost.' : '<kbd>A</kbd> <kbd>D</kbd> or <kbd>←</kbd> <kbd>→</kbd> lean &nbsp; <kbd>SPACE</kbd> boost &nbsp; <kbd>C</kbd> camera &nbsp; <kbd>P</kbd> pause &nbsp; <kbd>R</kbd> restart &nbsp; <kbd>M</kbd> mute'}</p>
         <p class="best" id="best"></p></div>
         <p class="credit">Owl calls, edited: <a href="https://xeno-canto.org/450919" target="_blank" rel="noopener">M. &amp; K. LaTour</a> (<a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC BY-SA 4.0</a>), <a href="https://xeno-canto.org/156403" target="_blank" rel="noopener">Bushman</a> (<a href="https://creativecommons.org/licenses/by-sa/3.0/" target="_blank" rel="noopener">CC BY-SA 3.0</a>)</p>`;
+    this.$('ready').innerHTML = `<button type="button" id="set-off">Start the ride</button>${touch ? '' : '<p class="how"><kbd>SPACE</kbd> or <kbd>ENTER</kbd></p>'}`;
+    this.$('paused').innerHTML = `<div class="card"><h2>Paused</h2><button type="button" id="resume">Resume</button><button type="button" id="anew">Restart</button>
+        ${touch ? '' : '<p class="how"><kbd>P</kbd> resume &nbsp; <kbd>R</kbd> restart</p>'}</div>`;
     this.setBest(best);
-    this.$('go').addEventListener('click', () => this.onStart());
+    for (const id of ['go', 'set-off']) this.$(id).addEventListener('click', () => this.onStart());
+    for (const id of ['resume', 'pause']) this.$(id).addEventListener('click', () => { this.onPause(); this.$(id).blur(); });
+    this.$('anew').addEventListener('click', () => this.onRestart());
     const mute = this.$<HTMLButtonElement>('mute');
     mute.addEventListener('click', () => { this.setMuted(this.onMute()); mute.blur(); });
   }
@@ -69,7 +75,8 @@ export class HUD {
   }
   setBest(b: number | null) { this.$('best').textContent = b ? `Best time ${fmtTime(b)}` : ''; }
   setMuted(m: boolean) { const e = this.$('mute'); e.textContent = m ? 'Muted. Turn sound on' : 'Mute'; e.classList.toggle('muted', m); }
-  show(state: 'title' | 'playing' | 'finished') { document.body.dataset.state = state; }
+  pause(on: boolean) { document.body.classList.toggle('paused', on); if (on) this.$('resume').focus({ preventScroll: true }); }
+  show(state: 'title' | 'ready' | 'playing' | 'finished') { document.body.dataset.state = state; }
 
   toast(text: string, cls = '') { const t = this.$('toast'); t.textContent = text; t.className = `on ${cls}`; this.toastT = 1.3; }
 
@@ -78,9 +85,9 @@ export class HUD {
     this.$('mph').textContent = String(Math.round(mph));
     this.$('arc').setAttribute('stroke-dasharray', `${clamp((mph / 65) * 100, 0, 100)} 200`);
     const st = this.$('stab'); st.style.width = `${p.stability}%`; st.className = p.stability < 30 ? 'bad' : p.stability < 60 ? 'mid' : '';
-    const f = clamp(p.s / TRACK.length, 0, 1);
+    const f = clamp(p.progress / TRACK.length, 0, 1);
     this.$('done').style.width = this.$('mark').style.left = `${f * 100}%`;
-    this.$('dist').textContent = `${Math.max(0, Math.round(TRACK.length - p.s))}m`;
+    this.$('dist').textContent = `${Math.max(0, Math.round(TRACK.length - p.progress))}m`;
     this.$('lights').textContent = String(p.lights);
     this.$('time').textContent = fmtTime(p.time);
     const b = Math.round(p.boost), ready = p.boost >= 100;
@@ -97,7 +104,8 @@ export class HUD {
   finish(p: SledPhysics, best: boolean) {
     const all = p.lights === TRACK.arches;
     this.$('finished').innerHTML = `<div class="card"><h2>${all ? 'Every light lit!' : best ? 'New best time!' : 'Home for Christmas'}</h2>
-      <p class="big">${fmtTime(p.time)}</p>
+      <p class="big">${fmtTime(p.time)}</p>${p.detour ? `
+      <p class="way">by way of ${p.detour.name}</p>` : ''}
       <dl><div><dt>Lights</dt><dd>${p.lights} / ${TRACK.arches}</dd></div><div><dt>Top speed</dt><dd>${Math.round(p.topSpeed * 2.237)} MPH</dd></div><div><dt>Biggest air</dt><dd>${p.bigAir.toFixed(1)} s</dd></div></dl>
       <button type="button" id="again">Ride again</button>${this.touch ? '' : '<p class="how"><kbd>R</kbd> or <kbd>ENTER</kbd></p>'}</div>`;
     this.$('again').addEventListener('click', () => this.onRestart());

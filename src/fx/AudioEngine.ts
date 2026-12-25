@@ -1,4 +1,11 @@
-/** Every sound is synthesised except the owls, which are real. Call `unlock` from a user gesture. */
+/**
+ * Every sound is synthesised except the owls, which are real. Each comes from its own spot in the world and is
+ * heard from the camera, in stereo meant for headphones (see Space.ts). Call `unlock` from a user gesture.
+ */
+import * as THREE from 'three';
+import { BELLS, Ring, STRAPS } from '../physics/Bells';
+import { Bus, Mixer } from './Mixer';
+import { Place, Space } from './Space';
 import callUrl from '../assets/owls/great-horned-owl-call.mp3';
 import duetUrl from '../assets/owls/great-horned-owl-duet.mp3';
 
@@ -8,140 +15,177 @@ export type OwlCall = 'call' | 'duet';
 const E = 4, F = 5, G = 7, C = 0, D = 2, A1 = [E, E, E, E, E, E, E, G, C, D, E];
 const TUNE = [...A1, F, F, F, F, F, E, E, E, E, D, D, E, D, G, ...A1, F, F, F, F, F, E, E, E, G, G, F, D, C];
 
+
+/** Notes the bells are tuned to, biggest first, so that however they fall they chime in the key of the tune. */
+const BRASS = [1568, 2093, 2637, 3136, 3520, 4186];
+/** One strike on a small slit brass bell. The slits split its voice into close pairs that shimmer. */
+export function strike(rate: number, f: number, hard: boolean) {
+  const d = new Float32Array(Math.floor(rate * 0.75));
+  for (const [ratio, level, ring] of [[1, 1, 0.17], [1.012, 0.6, 0.15], [1.47, 0.42, 0.1], [1.495, 0.3, 0.09], [2.09, 0.34, 0.07], [2.56, 0.26, 0.055], [2.6, 0.2, 0.05], [3.4, 0.16, 0.035]]) {
+    const w = (2 * Math.PI * f * ratio) / rate; if (w > 2.7) continue;
+    const g = level * (hard ? ratio ** -0.2 : ratio ** -1.7), fall = 1 / (ring * rate), ph = ratio * 7;
+    for (let i = 0; i < d.length; i++) d[i] += g * Math.exp(-i * fall) * Math.sin(w * i + ph) * Math.min(1, i / 12);
+  }
+  let top = 0; for (const x of d) top = Math.max(top, Math.abs(x)); for (let i = 0; i < d.length; i++) d[i] /= top; return d;
+}
+/** Pitch of each dog's bark: Bear, Daisy, LuLu. */
+const VOICE = [0.88, 1.05, 1.28];
+
 export class AudioEngine {
   private ctx?: AudioContext;
-  private master!: GainNode; private echo!: DelayNode;
+  private mix!: Mixer; private space!: Space;
   private noise!: AudioBuffer;
-  private carve!: { g: GainNode; f: BiquadFilterNode }; private wind!: { g: GainNode; f: BiquadFilterNode };
-  private jingleAt = 0;
+  private wind!: { g: GainNode; f: BiquadFilterNode; p: StereoPannerNode };
+  private carve: { g: GainNode; f: BiquadFilterNode }[] = [];
+  private straps: Place[] = []; private body!: Place; private dogs: Place[] = [];
+  private brass: [AudioBuffer, AudioBuffer][] = []; private ringing = 0;
   private owls: Partial<Record<OwlCall, AudioBuffer>> = {};
+  /** Where things are on the sled, in the world. Keep these up to date and their sounds follow. */
+  readonly at = { sled: new THREE.Vector3(), flanks: [0, 1].map(() => new THREE.Vector3()), dogs: [0, 1, 2].map(() => new THREE.Vector3()), straps: Array.from({ length: STRAPS }, () => new THREE.Vector3()) };
   /** Never remembered: every visit starts with sound. */
   muted = false;
-  private meterNode?: AnalyserNode;
+  private meters: AnalyserNode[] = [];
 
+  private held = false;
+  /** Silence everything mid-note while the game is paused, and pick up where it left off. */
+  hold(on: boolean) { this.held = on; if (this.ctx) void (on ? this.ctx.suspend() : this.ctx.resume()); }
   unlock() {
-    if (this.ctx) { if (document.visibilityState === 'visible') void this.ctx.resume(); return; }
+    if (this.ctx) { if (!this.held && document.visibilityState === 'visible') void this.ctx.resume(); return; }
     const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!Ctor) return;
     // Without this, an iPhone's silent switch also silences Web Audio.
     const session = (navigator as unknown as { audioSession?: { type: string } }).audioSession;
     if (session) session.type = 'playback';
     const c = (this.ctx = new Ctor());
-    const comp = c.createDynamicsCompressor(); comp.threshold.value = -16; comp.ratio.value = 6;
-    const out = c.createGain(); out.gain.value = 1.25; this.meterNode = c.createAnalyser(); this.meterNode.fftSize = 2048;
-    comp.connect(out).connect(this.meterNode).connect(c.destination);
-    this.master = c.createGain(); this.master.gain.value = this.muted ? 0 : 1; this.master.connect(comp);
-    this.echo = c.createDelay(1); this.echo.delayTime.value = 0.19;
-    const fb = c.createGain(); fb.gain.value = 0.34; const wet = c.createGain(); wet.gain.value = 0.32;
-    this.echo.connect(fb).connect(this.echo); this.echo.connect(wet).connect(this.master);
-    this.noise = c.createBuffer(1, c.sampleRate * 2, c.sampleRate);
-    const d = this.noise.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-    this.carve = this.bed('bandpass', 2400, 0.7); this.wind = this.bed('lowpass', 400, 0.5);
+    const mix = (this.mix = new Mixer(c)), split = c.createChannelSplitter(2); mix.mute(this.muted); mix.out.connect(c.destination);
+    mix.out.connect(split); this.meters = [0, 1].map((ch) => { const m = c.createAnalyser(); m.fftSize = 2048; split.connect(m, ch); return m; });
+    this.space = new Space(c, mix.in);
+    // Different noise in each channel, so the wind is all around rather than in the middle of the head.
+    this.noise = c.createBuffer(2, c.sampleRate * 3, c.sampleRate);
+    for (const ch of [0, 1]) { const d = this.noise.getChannelData(ch); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; }
+    const w = this.bed('lowpass', 400, 0.5, 0), p = c.createStereoPanner(); w.g.connect(p).connect(mix.bus.bed); this.wind = { ...w, p };
+
+    const { space, at } = this, { bus } = mix; this.body = space.place(bus.jolts, at.sled); this.dogs = at.dogs.map((d) => space.place(bus.life, d)); this.straps = at.straps.map((s) => space.place(bus.life, s, undefined, 0.35));
+    this.carve = at.flanks.map((r, i) => { const b = this.bed('bandpass', 2400, 0.7, 0.4 + i * 1.3); b.g.connect(space.place(bus.bed, r, undefined, 0.12).in); return b; });
+    this.brass = BRASS.map((f) => [false, true].map((hard) => { const d = strike(c.sampleRate, f, hard), b = c.createBuffer(1, d.length, c.sampleRate); b.copyToChannel(d, 0); return b; }) as [AudioBuffer, AudioBuffer]);
     for (const [k, url] of [['call', callUrl], ['duet', duetUrl]] as const) {
       fetch(url).then((r) => { if (!r.ok) throw new Error(`${r.status}`); return r.arrayBuffer(); }).then((b) => c.decodeAudioData(b)).then((b) => { this.owls[k] = b; }).catch((e) => console.warn(`Owl recording "${k}" did not load`, e));
     }
-    document.addEventListener('visibilitychange', () => { if (document.hidden) void c.suspend(); else void c.resume(); });
+    document.addEventListener('visibilitychange', () => { if (document.hidden) void c.suspend(); else if (!this.held) void c.resume(); });
   }
-  private bed(type: BiquadFilterType, freq: number, q: number) {
+  private bed(type: BiquadFilterType, freq: number, q: number, from: number) {
     const c = this.ctx!, s = c.createBufferSource(); s.buffer = this.noise; s.loop = true;
     const f = c.createBiquadFilter(); f.type = type; f.frequency.value = freq; f.Q.value = q;
-    const g = c.createGain(); g.gain.value = 0; s.connect(f).connect(g).connect(this.master); s.start(); return { g, f };
+    const g = c.createGain(); g.gain.value = 0; s.connect(f).connect(g); s.start(0, from); return { g, f };
   }
   toggleMute() {
     this.muted = !this.muted;
-    if (this.ctx) this.master.gain.setTargetAtTime(this.muted ? 0 : 1, this.ctx.currentTime, 0.03);
+    if (this.ctx) this.mix.mute(this.muted, this.ctx.currentTime);
     return this.muted;
   }
+  /** A spot in the world for one sound. A vector that moves is followed. */
+  private spot(bus: Bus, at: THREE.Vector3, seconds: number, ref?: number, echo?: number) { return this.space.place(this.mix.bus[bus], at, ref, echo, seconds).in; }
 
-  /** Debug: level actually reaching the speakers, in dBFS. */
+  /** Debug: level actually reaching each ear, in dBFS. */
   level() {
-    if (!this.meterNode) return null;
-    const d = new Float32Array(2048); this.meterNode.getFloatTimeDomainData(d);
-    let sum = 0, peak = 0; for (const x of d) { sum += x * x; peak = Math.max(peak, Math.abs(x)); }
-    return { rms: 10 * Math.log10(sum / 2048 + 1e-12), peak: 20 * Math.log10(peak + 1e-6) };
+    if (!this.ctx) return null;
+    const ear = this.meters.map((m) => { const d = new Float32Array(2048); m.getFloatTimeDomainData(d); let sum = 0, peak = 0; for (const x of d) { sum += x * x; peak = Math.max(peak, Math.abs(x)); } return { rms: 10 * Math.log10(sum / 2048 + 1e-12), peak: 20 * Math.log10(peak + 1e-6) }; });
+    return { left: ear[0], right: ear[1], places: this.space.count, ringing: this.ringing, working: this.mix.working() };
   }
 
   /**
    * Real great horned owls (credits: src/assets/owls/CREDITS.md). `call` is one clear male nearby;
    * `duet` is a pair answering each other, softened by distance and the valley's echo.
    */
-  hoot(kind: OwlCall, pan = 0, volume = 1, delay = 0) {
+  hoot(kind: OwlCall, at: THREE.Vector3, volume = 1, delay = 0) {
     const buffer = this.owls[kind]; if (!this.ctx || !buffer) return;
-    const c = this.ctx, t = c.currentTime + delay, s = c.createBufferSource(), p = c.createStereoPanner(), g = c.createGain(), f = c.createBiquadFilter(), far = kind === 'duet';
+    const c = this.ctx, s = c.createBufferSource(), g = c.createGain(), f = c.createBiquadFilter(), far = kind === 'duet';
     s.buffer = buffer; s.playbackRate.value = 0.97 + Math.random() * 0.06; // no two calls quite alike
-    p.pan.value = Math.max(-0.8, Math.min(0.8, pan)); g.gain.value = volume * (far ? 1.1 : 0.6); f.type = 'lowpass'; f.frequency.value = far ? 900 : 4000;
-    s.connect(f).connect(g).connect(p).connect(this.master); const send = c.createGain(); send.gain.value = far ? 1 : 0.45; p.connect(send).connect(this.echo); s.start(t);
+    g.gain.value = volume * (far ? 0.24 : 0.27); f.type = 'lowpass'; f.frequency.value = far ? 1100 : 4500;
+    s.connect(f).connect(g).connect(this.spot('owls', at, delay + buffer.duration * 1.05 + 2, far ? 150 : 11, far ? 0.9 : 0.45)); s.start(c.currentTime + delay);
   }
 
-  /** Continuous beds, once a frame. */
-  ride(speed: number, lean: number, grounded: boolean) {
+  /** Once a frame: where the ears are, what is around them, and the sounds that never stop. */
+  frame(camera: THREE.Camera, ride: { speed: number; lean: number; grounded: boolean; walls: number; trees: number; time: number }) {
     if (!this.ctx) return;
-    const t = this.ctx.currentTime, v = Math.min(1.2, speed / 26);
-    this.carve.g.gain.setTargetAtTime(grounded ? v * (0.11 + 0.22 * Math.abs(lean)) : 0, t, 0.05);
-    this.carve.f.frequency.setTargetAtTime(1500 + 1700 * v + 900 * Math.abs(lean), t, 0.08);
-    this.wind.g.gain.setTargetAtTime(0.035 + v * v * 0.42 * (grounded ? 1 : 1.5), t, 0.12);
-    this.wind.f.frequency.setTargetAtTime(220 + 900 * v, t, 0.15);
+    const { speed, lean, grounded, walls, trees, time } = ride, t = this.ctx.currentTime, v = Math.min(1.2, speed / 26);
+    this.space.update(camera, walls, trees);
+    this.carve.forEach((c, i) => {
+      const bite = Math.max(0, lean * (i ? 1 : -1)); // the runner on the inside of the turn digs in
+      c.g.gain.setTargetAtTime(grounded ? v * (0.085 + 0.30 * bite + 0.05 * Math.abs(lean)) : 0, t, 0.05); c.f.frequency.setTargetAtTime(1500 + 1700 * v + 900 * bite + i * 130, t, 0.08);
+    });
+    // Gusts wander from ear to ear, and blow on the cheek turned out of a bend. Rock and trees give shelter.
+    const gust = Math.sin(time * 0.7) * 0.5 + Math.sin(time * 1.63 + 2) * 0.3;
+    this.wind.g.gain.setTargetAtTime((0.035 + v * v * 0.42 * (grounded ? 1 : 1.5)) * (1 - 0.35 * Math.max(walls, trees * 0.8)) * (1 + 0.2 * gust), t, 0.12);
+    this.wind.f.frequency.setTargetAtTime(220 + 900 * v, t, 0.15); this.wind.p.pan.setTargetAtTime(Math.max(-0.7, Math.min(0.7, gust * 0.35 - lean * 0.35)), t, 0.25);
+  }
+
+  /** Sleigh bells: one ring for every strike of a pellet, as loud and as bright as it was hard. */
+  ring(rings: Ring[]) {
+    if (!this.ctx || !rings.length) return;
+    const c = this.ctx, t = c.currentTime + 0.005;
+    // A crash can set off hundreds at once. Past a point more of them only blur, so the hardest win.
+    for (const r of rings.length > 16 ? [...rings].sort((a, b) => b.v - a.v).slice(0, 16) : rings) {
+      if (r.v < 0.2 || this.ringing >= (r.v > 1 ? 64 : 40)) continue; // room is kept for the hard ones
+      const { tone, strap } = BELLS[r.bell], s = c.createBufferSource(), g = c.createGain(), hard = Math.min(1, r.v / 2.2);
+      s.buffer = this.brass[tone][r.v > 0.75 ? 1 : 0]; s.playbackRate.value = 1 + ((r.bell * 7) % 5 - 2) * 0.004; g.gain.value = 0.012 + 0.13 * hard ** 1.3;
+      s.connect(g).connect(this.straps[strap].in); s.start(t + r.at); if (r.v <= 0.75) s.stop(t + r.at + 0.4); this.ringing++; s.onended = () => { this.ringing--; g.disconnect(); };
+    }
   }
 
   private env(g: GainNode, t: number, peak: number, attack: number, decay: number) {
     g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(peak, t + attack); g.gain.exponentialRampToValueAtTime(0.0001, t + attack + decay);
   }
-  private tone(f: number, t: number, peak: number, decay: number, type: OscillatorType = 'sine', echo = true) {
+  private tone(to: AudioNode, f: number, t: number, peak: number, decay: number, type: OscillatorType = 'sine') {
     const c = this.ctx!, o = c.createOscillator(), g = c.createGain(); o.type = type; o.frequency.value = f;
-    this.env(g, t, peak, 0.004, decay); o.connect(g); g.connect(this.master); if (echo) g.connect(this.echo);
-    o.start(t); o.stop(t + decay + 0.05);
+    this.env(g, t, peak, 0.004, decay); o.connect(g).connect(to); o.start(t); o.stop(t + decay + 0.05);
   }
-  private hit(t: number, type: BiquadFilterType, f: number, peak: number, decay: number, q = 0.8) {
+  private hit(to: AudioNode, t: number, type: BiquadFilterType, f: number, peak: number, decay: number, q = 0.8) {
     const c = this.ctx!, s = c.createBufferSource(), b = c.createBiquadFilter(), g = c.createGain();
     s.buffer = this.noise; b.type = type; b.frequency.value = f; b.Q.value = q; this.env(g, t, peak, 0.004, decay);
-    s.connect(b).connect(g).connect(this.master); s.start(t, Math.random()); s.stop(t + decay + 0.05);
+    s.connect(b).connect(g).connect(to); s.start(t, Math.random() * 2); s.stop(t + decay + 0.05);
   }
-  private bell(f: number, t: number, v: number) { this.tone(f, t, v, 1.0); this.tone(f * 2.756, t, v * 0.35, 0.45); this.tone(f * 5.4, t, v * 0.12, 0.2); }
+  private bell(to: AudioNode, f: number, t: number, v: number) { this.tone(to, f, t, v, 1.0); this.tone(to, f * 2.756, t, v * 0.35, 0.45); this.tone(to, f * 5.4, t, v * 0.12, 0.2); }
 
-  /** Each light plays the next note of the tune with a quick rising sparkle on top. */
-  arch(count: number) {
+  /** Each light plays the next note of the tune with a quick rising sparkle on top, from the arch as it goes by overhead. */
+  arch(count: number, at: THREE.Vector3) {
     if (!this.ctx) return;
-    const t = this.ctx.currentTime, root = 523.25 * 2 ** (TUNE[(count - 1) % TUNE.length] / 12);
-    this.bell(root, t, 0.2); this.bell(root * 1.5, t + 0.07, 0.07); this.bell(root * 2, t + 0.13, 0.07); this.bell(root * 3, t + 0.19, 0.035);
+    const t = this.ctx.currentTime, to = this.spot('life', at, 2.5, 11, 0.6), root = 523.25 * 2 ** (TUNE[(count - 1) % TUNE.length] / 12);
+    this.bell(to, root, t, 0.2); this.bell(to, root * 1.5, t + 0.07, 0.07); this.bell(to, root * 2, t + 0.13, 0.07); this.bell(to, root * 3, t + 0.19, 0.035);
   }
-  gate() { if (this.ctx) this.tone(1568, this.ctx.currentTime, 0.05, 0.18, 'triangle'); }
-  cane() { if (!this.ctx) return; const t = this.ctx.currentTime; this.tone(420, t, 0.2, 0.09, 'square', false); this.tone(690, t + 0.02, 0.12, 0.12, 'triangle'); }
-  thud(k: number) {
+  gate(at: THREE.Vector3) { if (this.ctx) this.tone(this.spot('life', at, 1), 1568, this.ctx.currentTime, 0.05, 0.18, 'triangle'); }
+  cane(at: THREE.Vector3) { if (!this.ctx) return; const t = this.ctx.currentTime, to = this.spot('jolts', at, 1); this.tone(to, 420, t, 0.2, 0.09, 'square'); this.tone(to, 690, t + 0.02, 0.12, 0.12, 'triangle'); }
+  /** The sled takes a knock: from below, or on one `side`. */
+  thud(k: number, side = 0) {
     if (!this.ctx) return;
-    const c = this.ctx, t = c.currentTime, o = c.createOscillator(), g = c.createGain(), v = Math.min(1, k);
+    const c = this.ctx, t = c.currentTime, o = c.createOscillator(), g = c.createGain(), v = Math.min(1, k), to = side ? this.spot('jolts', this.at.flanks[side > 0 ? 1 : 0], 1) : this.body.in;
     o.frequency.setValueAtTime(150, t); o.frequency.exponentialRampToValueAtTime(48, t + 0.13); this.env(g, t, 0.55 * v + 0.05, 0.004, 0.2);
-    o.connect(g).connect(this.master); o.start(t); o.stop(t + 0.3);
-    this.hit(t, 'bandpass', 900, 0.22 * v, 0.06, 3); this.hit(t + 0.01, 'highpass', 2600, 0.12 * v, 0.22);
-    this.jingle(0.05 * v + 0.02);
+    o.connect(g).connect(to); o.start(t); o.stop(t + 0.3);
+    this.hit(to, t, 'bandpass', 900, 0.22 * v, 0.06, 3); this.hit(to, t + 0.01, 'highpass', 2600, 0.12 * v, 0.22);
   }
-  /** A twig arm snapping off. */
-  snap() { if (!this.ctx) return; const t = this.ctx.currentTime; this.hit(t, 'bandpass', 2600, 0.5, 0.03, 1.5); this.hit(t + 0.025, 'bandpass', 1500, 0.35, 0.05, 1.5); this.hit(t + 0.04, 'lowpass', 600, 0.2, 0.12); }
+  /** Wood snapping: a snowman's arm, or a branch. */
+  snap(at: THREE.Vector3) { if (!this.ctx) return; const t = this.ctx.currentTime, to = this.spot('jolts', at, 1); this.hit(to, t, 'bandpass', 2600, 0.5, 0.03, 1.5); this.hit(to, t + 0.025, 'bandpass', 1500, 0.35, 0.05, 1.5); this.hit(to, t + 0.04, 'lowpass', 600, 0.2, 0.12); }
   /** Packed snow giving way: a soft heavy thump, a burst of crunching grains, then bits pattering down. */
-  snowman(k: number) {
+  snowman(k: number, at: THREE.Vector3) {
     k *= 0.62;
     if (!this.ctx) return;
-    const c = this.ctx, t = c.currentTime, o = c.createOscillator(), g = c.createGain();
-    o.frequency.setValueAtTime(110, t); o.frequency.exponentialRampToValueAtTime(38, t + 0.2); this.env(g, t, 0.75 * k, 0.006, 0.3); o.connect(g).connect(this.master); o.start(t); o.stop(t + 0.4);
-    this.hit(t, 'lowpass', 750, 0.9 * k, 0.24); this.hit(t + 0.015, 'bandpass', 1700, 0.5 * k, 0.3, 0.6);
-    for (let i = 0; i < 30; i++) { const d = Math.random() ** 1.7 * 0.42; this.hit(t + d, 'bandpass', 500 + Math.random() * 2400, (0.42 * (1 - d) * k * (0.4 + Math.random())), 0.018 + Math.random() * 0.03, 2.5); }
-    for (let i = 0; i < 16; i++) this.hit(t + 0.4 + Math.random() * 0.9, 'lowpass', 300 + Math.random() * 700, 0.16 * k * Math.random(), 0.05);
+    const c = this.ctx, t = c.currentTime, o = c.createOscillator(), g = c.createGain(), to = this.spot('jolts', at, 2.5);
+    o.frequency.setValueAtTime(110, t); o.frequency.exponentialRampToValueAtTime(38, t + 0.2); this.env(g, t, 0.75 * k, 0.006, 0.3); o.connect(g).connect(to); o.start(t); o.stop(t + 0.4);
+    this.hit(to, t, 'lowpass', 750, 0.9 * k, 0.24); this.hit(to, t + 0.015, 'bandpass', 1700, 0.5 * k, 0.3, 0.6);
+    for (let i = 0; i < 30; i++) { const d = Math.random() ** 1.7 * 0.42; this.hit(to, t + d, 'bandpass', 500 + Math.random() * 2400, (0.42 * (1 - d) * k * (0.4 + Math.random())), 0.018 + Math.random() * 0.03, 2.5); }
+    for (let i = 0; i < 16; i++) this.hit(to, t + 0.4 + Math.random() * 0.9, 'lowpass', 300 + Math.random() * 700, 0.16 * k * Math.random(), 0.05);
   }
-  /** LuLu's collar bell and the harness. */
-  jingle(v = 0.05) {
-    if (!this.ctx || this.ctx.currentTime < this.jingleAt) return;
-    const t = this.ctx.currentTime; this.jingleAt = t + 0.12;
-    for (let i = 0; i < 4; i++) this.tone(3700 + Math.random() * 2600, t + i * 0.022 + Math.random() * 0.01, v * (1 - i * 0.18), 0.12 + Math.random() * 0.1, 'sine');
-  }
+  /** The pack surges forward. */
   whoosh() {
     if (!this.ctx) return;
     const c = this.ctx, t = c.currentTime, s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain();
     s.buffer = this.noise; f.type = 'bandpass'; f.Q.value = 1.2; f.frequency.setValueAtTime(350, t); f.frequency.exponentialRampToValueAtTime(3200, t + 0.5);
-    this.env(g, t, 0.4, 0.12, 0.8); s.connect(f).connect(g).connect(this.master); s.start(t); s.stop(t + 1.1);
+    this.env(g, t, 0.4, 0.12, 0.8); s.connect(f).connect(g).connect(this.mix.bus.jolts); g.connect(this.body.in); s.start(t); s.stop(t + 1.1);
   }
-  /** A bark: a buzzy falling pitch through two mouth formants. `pitch` ~0.9 big dog, 1.3 small. */
-  bark(pitch = 1, delay = 0, v = 1) {
+  /** A bark from the dog in `seat`: a buzzy falling pitch through two mouth formants. `dog` says whose voice, `lift` how excited. */
+  bark(seat: number, dog: number, lift = 1, delay = 0, v = 1) {
     if (!this.ctx) return;
-    const c = this.ctx, t = c.currentTime + delay, o = c.createOscillator(), out = c.createGain();
+    const c = this.ctx, t = c.currentTime + delay, o = c.createOscillator(), out = c.createGain(), pitch = VOICE[dog] * lift * (0.97 + Math.random() * 0.06);
     o.type = 'sawtooth'; o.frequency.setValueAtTime(330 * pitch, t); o.frequency.linearRampToValueAtTime(520 * pitch, t + 0.035); o.frequency.exponentialRampToValueAtTime(190 * pitch, t + 0.16);
     const n = c.createBufferSource(), ng = c.createGain(); n.buffer = this.noise; ng.gain.value = 0.5;
     this.env(out, t, 0.55 * v, 0.012, 0.15);
@@ -150,16 +194,15 @@ export class AudioEngine {
       b.frequency.setValueAtTime(f * 0.7 * pitch ** 0.5, t); b.frequency.linearRampToValueAtTime(f * pitch ** 0.5, t + 0.05); b.frequency.linearRampToValueAtTime(f * 0.65, t + 0.17);
       o.connect(b); n.connect(ng).connect(b); b.connect(bg).connect(out);
     }
-    out.connect(this.master); out.connect(this.echo); o.start(t); o.stop(t + 0.22); n.start(t, Math.random()); n.stop(t + 0.22);
+    out.connect(this.dogs[seat].in); o.start(t); o.stop(t + 0.22); n.start(t, Math.random()); n.stop(t + 0.22);
   }
-  packBark() { this.bark(1.25); this.bark(1, 0.16); this.bark(0.88, 0.3); this.bark(1.3, 0.44, 0.7); }
-  wobble() { if (!this.ctx) return; const t = this.ctx.currentTime; for (let i = 0; i < 5; i++) this.tone(620 - i * 70 + (i % 2) * 120, t + i * 0.11, 0.1, 0.12, 'triangle'); this.bark(1.35, 0.2, 0.6); }
-  finish() {
+  wobble() { if (!this.ctx) return; const t = this.ctx.currentTime; for (let i = 0; i < 5; i++) this.tone(this.body.in, 620 - i * 70 + (i % 2) * 120, t + i * 0.11, 0.1, 0.12, 'triangle'); }
+  /** The village tree rings out. */
+  finish(tree: THREE.Vector3) {
     if (!this.ctx) return;
-    const t = this.ctx.currentTime;
-    [0, 4, 7, 12, 7, 12, 16, 19, 24].forEach((n, i) => this.bell(523.25 * 2 ** (n / 12), t + i * 0.13, 0.2));
-    for (let i = 0; i < 26; i++) for (let j = 0; j < 3; j++) this.tone(3400 + Math.random() * 3000, t + 0.4 + i * 0.16 + j * 0.018, i % 2 ? 0.03 : 0.06, 0.16);
-    this.bark(1.25, 1.5); this.bark(0.9, 1.75); this.bark(1, 2);
+    const t = this.ctx.currentTime, to = this.spot('life', tree, 5, 45, 0.8);
+    [0, 4, 7, 12, 7, 12, 16, 19, 24].forEach((n, i) => this.bell(to, 523.25 * 2 ** (n / 12), t + i * 0.13, 0.2));
   }
-  pop() { if (!this.ctx) return; const t = this.ctx.currentTime; this.hit(t, 'lowpass', 500, 0.3, 0.4); this.hit(t + 0.12, 'highpass', 4500, 0.06, 0.6); }
+  /** A firework, heard a moment after it is seen. `far` is its distance in metres. */
+  pop(at: THREE.Vector3, far: number) { if (!this.ctx) return; const t = this.ctx.currentTime + far / 340, to = this.spot('jolts', at, 3, 60, 0.9); this.hit(to, t, 'lowpass', 500, 0.4, 0.4); this.hit(to, t + 0.12, 'highpass', 4500, 0.07, 0.6); }
 }

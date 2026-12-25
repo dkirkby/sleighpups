@@ -5,6 +5,9 @@ import type { Quality } from '../quality';
 import { mulberry32, noise2, smoothstep } from '../utils';
 import { auroraGLSL, auroraUniforms } from './Aurora';
 import { between, Instancer, merge, xform } from './instancing';
+import { rockGeometry, rockMaterial } from './Rocks';
+import type { SideRoute } from './SideRoute';
+import type { Line } from './Line';
 import { PINE_LO, pineGeometry, pineMaterial, pineRadius } from './Pines';
 import type { Track } from './TrackSpline';
 
@@ -22,10 +25,11 @@ function caneTexture() {
 export class Props {
   private canes: { mesh: THREE.InstancedMesh; slot: number; base: THREE.Matrix4; heading: number }[] = [];
   private falling: { i: number; t: number; dir: number }[] = [];
-  private lod: { hi: THREE.InstancedMesh; lo: THREE.InstancedMesh; s: number }[] = [];
+  private lod: { hi: THREE.InstancedMesh; lo: THREE.InstancedMesh; s: number; route?: SideRoute }[] = [];
 
   constructor(private track: Track, scene: THREE.Object3D, q: Quality) {
-    this.buildTrees(scene, q);
+    this.buildTrees(scene, q); for (const r of track.sides) if (r.kind === 'pines') this.buildForest(r, scene, q); else this.buildCrags(r, scene, q);
+    this.buildClods(scene, q);
     this.buildCanes(scene);
     this.buildRamps(scene);
     this.buildSigns(scene);
@@ -51,6 +55,7 @@ export class Props {
       if (s < 260 && Math.abs(u) < 26 && rnd() < 0.6) continue;
       const t = track.terrain(x, z);
       if (Math.abs(t.lat) < 12.4) continue;
+      if (track.sides.some((r) => { const h = r.shape(x, z); return h && Math.abs(h.lat) < r.halfWidth(h.s) + (r.kind === 'gully' && h.weight > 0 ? 11 : 1.4); })) continue;
       const k = (0.62 + rnd() ** 1.6 * 0.85) * (Math.abs(u) < 17 ? 0.85 : 1);
       const m = xform(x, t.y - 0.25, z, rnd() * 6.28, k, k * (0.9 + rnd() * 0.3), k, (rnd() - 0.5) * 0.06, (rnd() - 0.5) * 0.06);
       const b = 0.82 + rnd() * 0.3; tint.setRGB(b, b, b);
@@ -63,6 +68,68 @@ export class Props {
       h.forEach((e, j) => { l[j].mesh.visible = false; this.lod.push({ hi: e.mesh, lo: l[j].mesh, s: e.s }); });
     }
     far.build(scene);
+  }
+
+  /** Pairs of detailed and simple instances, swapped by distance, that belong to one side route. */
+  private pairs(his: THREE.BufferGeometry[], los: THREE.BufferGeometry[], mat: THREE.Material, route: SideRoute, scene: THREE.Object3D) {
+    const hi = his.map((g) => new Instancer(g, mat, { cast: true, receive: true, chunk: 60 })), lo = los.map((g) => new Instancer(g, mat, { chunk: 60 }));
+    return {
+      add: (i: number, s: number, m: THREE.Matrix4, c?: THREE.Color) => { hi[i].add(s, m, c); lo[i].add(s, m, c); },
+      build: () => hi.forEach((h, i) => { const l = lo[i].build(scene).meshes; h.build(scene).meshes.forEach((e, j) => { e.mesh.visible = false; this.lod.push({ hi: e.mesh, lo: l[j].mesh, s: e.s, route }); }); }),
+    };
+  }
+
+  /** Close-set pines on both sides of a trail, a few in the middle of it, and more to hide where it begins. */
+  private buildForest(r: SideRoute, scene: THREE.Object3D, q: Quality) {
+    const rnd = mulberry32(511), seeds = [1, 2, 3], set = this.pairs(seeds.map((i) => pineGeometry(i)), seeds.map((i) => pineGeometry(i, PINE_LO)), pineMaterial(), r, scene), tint = new THREE.Color(), dense = q.trees / 3000;
+    const plant = (s: number, lat: number, k: number) => {
+      const w = r.toWorld(s, lat, 0), t = this.track.terrain(w.x, w.z); if (Math.abs(t.lat) < 12.6) return;
+      const b = 0.74 + rnd() * 0.32; tint.setRGB(b, b, b);
+      set.add(Math.floor(rnd() * 3), r.progress(s), xform(w.x, t.y - 0.25, w.z, rnd() * 6.28, k, k * (0.95 + rnd() * 0.3), k, (rnd() - 0.5) * 0.06, (rnd() - 0.5) * 0.06), tint);
+    };
+    for (const side of [-1, 1]) for (let s = 14; s < r.length - 40; s += 2.7 + rnd() * 2.6) {
+      const w = r.halfWidth(s), k = 0.58 + rnd() * 0.5; plant(s, side * (w + 0.75 + k * 0.9 + rnd() * 1.2), k);
+      for (let d = 5 + rnd() * 3; d < 34; d += (4.5 + rnd() * 6) / dense) plant(s + rnd() * 3, side * (w + d), 0.7 + rnd() * 0.75);
+    }
+    for (const o of r.obstacles) plant(o.s, o.lat, 0.5 + (o.s % 1) * 0.12);
+    set.build();
+  }
+
+  /** Broken rock: boulders on the bed, slabs in the walls, and rubble and lonely pines along the tops. */
+  private buildCrags(r: SideRoute, scene: THREE.Object3D, q: Quality) {
+    const rnd = mulberry32(733), seeds = [1, 2, 3, 4], rocks = this.pairs(seeds.map((i) => rockGeometry(i, 7)), seeds.map((i) => rockGeometry(i, 3)), rockMaterial(), r, scene), tint = new THREE.Color();
+    const lay = (s: number, lat: number, k: number, sink: number, tall = 1) => {
+      const w = r.toWorld(s, lat, 0), t = this.track.terrain(w.x, w.z); if (Math.abs(t.lat) < 14) return;
+      const b = 0.75 + rnd() * 0.5; tint.setRGB(b, b, b); rocks.add(Math.floor(rnd() * 4), r.progress(s), xform(w.x, t.y - k * sink, w.z, rnd() * 6.28, k * (0.85 + rnd() * 0.4), k * tall, k * (0.85 + rnd() * 0.4), 0, 0), tint);
+    };
+    for (const o of r.obstacles) lay(o.s, o.lat, o.r * 1.12, 0.12);
+    const step = 2.1 * Math.sqrt(3000 / q.trees);
+    for (const side of [-1, 1]) for (let s = 60; s < r.length - 60; s += step * (0.6 + rnd() * 0.8)) {
+      const w = r.halfWidth(s), tight = 1 - smoothstep(2.4, 4.6, w);
+      { const k = 0.5 + rnd() ** 2 * 1.5; lay(s, side * (w + 0.75 + k * 0.85 + rnd() * 1.4), k, 0.25, 1 + tight * rnd()); }
+      if (rnd() < 0.5) { const k = 0.9 + rnd() * 1.7; lay(s, side * (w + 3.4 + k * 0.5 + rnd() * 2.5), k, 0.35, 1 + tight * (0.4 + rnd() * 1.3)); }
+      if (rnd() < 0.3) lay(s, side * (w + 7 + rnd() * 16), 0.4 + rnd() ** 2 * 1.9, 0.3);
+    }
+    rocks.build();
+    const pines = new Instancer(pineGeometry(2, PINE_LO), pineMaterial(), { cast: true, chunk: 120 });
+    for (let s = 40; s < r.length - 60; s += 7 + rnd() * 9) {
+      const lat = (rnd() < 0.5 ? -1 : 1) * (r.halfWidth(s) + 8 + rnd() * 16), w = r.toWorld(s, lat, 0), t = this.track.terrain(w.x, w.z); if (Math.abs(t.lat) < 13) continue;
+      const k = 0.45 + rnd() * 0.5; pines.add(r.progress(s), xform(w.x, t.y - 0.2, w.z, rnd() * 6.28, k, k * 1.15, k, (rnd() - 0.5) * 0.2, (rnd() - 0.5) * 0.2));
+    }
+    pines.build(scene);
+  }
+
+  /** Broken lumps of snow kicked to the sides of the piste, in spills rather than evenly. */
+  private buildClods(scene: THREE.Object3D, q: Quality) {
+    const { track } = this, rnd = mulberry32(404), g = new THREE.IcosahedronGeometry(1, 1), p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i), k = 1 + 0.28 * noise2(x * 2.1 + 4, z * 2.1 + y * 1.6); p.setXYZ(i, x * k, y * k * 0.8, z * k); }
+    const inst = new Instancer(g, new THREE.MeshStandardMaterial({ color: 0xdfe9f8, roughness: 0.9, flatShading: true }), { receive: true, chunk: 110 }), n = q.trees * 1.6;
+    for (let i = 0; i < n; i++) {
+      const s = 5 + rnd() * (TRACK.length - 20), side = rnd() < 0.5 ? -1 : 1, spill = noise2(s * 0.06, side * 4 + 20); if (spill < rnd() - 0.55) continue;
+      const lat = side * (8.6 - rnd() ** 1.7 * (spill > 0.35 ? 6.5 : 3)), k = 0.035 + rnd() ** 4 * 0.2 * smoothstep(2.5, 6, Math.abs(lat)); if (RAMPS.some((r) => s > r.s - 1 && s < r.s + r.len + 1)) continue;
+      const w = track.toWorld(s, lat); inst.add(s, xform(w.x, w.y + k * 0.15, w.z, rnd() * 6.28, k, k * (0.7 + rnd() * 0.4), k));
+    }
+    inst.build(scene);
   }
 
   private buildCanes(scene: THREE.Object3D) {
@@ -157,9 +224,10 @@ export class Props {
 
   private tilt = new THREE.Matrix4();
   private axis = new THREE.Vector3();
-  update(s: number, dt: number) {
+  update(s: number, dt: number, line: Line) {
     for (const t of this.lod) {
-      const near = t.s > s - 90 && t.s < s + 170;
+      // Side routes only need their finery while the sled is on them, or can see in at the ends.
+      const near = t.route ? t.s > s - 60 && t.s < s + 125 && (line === t.route || (s < t.route.spec.from + 45 && t.s < t.route.spec.from + 75) || t.s > t.route.spec.to - 45) : t.s > s - 90 && t.s < s + 170;
       t.hi.visible = near; t.lo.visible = !near;
     }
     for (const f of this.falling) {
@@ -393,7 +461,7 @@ export function buildSky(steps: number) {
       ${auroraGLSL(steps)}
       void main(){
         vec3 v = normalize(d); float y = max(v.y, 0.0);
-        vec3 zen = vec3(0.010, 0.026, 0.080), mid = vec3(0.032, 0.082, 0.190), hor = vec3(0.125, 0.225, 0.390);
+        vec3 zen = vec3(0.005, 0.014, 0.050), mid = vec3(0.016, 0.046, 0.118), hor = vec3(0.105, 0.195, 0.350);
         vec3 c = mix(hor, mid, smoothstep(0.0, 0.22, y)); c = mix(c, zen, smoothstep(0.15, 0.75, y));
         // Last light behind the village, down the valley.
         float az = max(0.0, dot(normalize(vec2(v.x, v.z)), vec2(0.0, -1.0)));

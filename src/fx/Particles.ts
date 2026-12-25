@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { Track } from '../track/TrackSpline';
+import type { Line } from '../track/Line';
 import { softDot } from './textures';
 
 /** Pooled CPU points: snow spray, landing puffs, fireworks. */
@@ -125,9 +125,9 @@ export class RunnerTrail {
   readonly mesh: THREE.Mesh;
   private n = 220; private geo = new THREE.BufferGeometry();
   private pos: Float32Array; private a: Float32Array;
-  private pts: { s: number; l: number; on: boolean }[] = [];
+  private pts: { line: Line; s: number; l: number; on: boolean }[] = [];
   private last = -99;
-  constructor(private track: Track) {
+  constructor() {
     this.pos = new Float32Array(this.n * 2 * 3 * 3); this.a = new Float32Array(this.n * 2 * 3);
     const idx: number[] = [];
     for (let k = 0; k < 2; k++) for (let i = 0; i < this.n - 1; i++) {
@@ -145,14 +145,14 @@ export class RunnerTrail {
     this.mesh.frustumCulled = false;
   }
   reset() { this.pts = []; this.last = -99; this.a.fill(0); this.geo.attributes.aA.needsUpdate = true; }
-  update(s: number, lat: number, on: boolean, spread: number) {
+  update(line: Line, s: number, lat: number, on: boolean, spread: number) {
     if (Math.abs(s - this.last) < 0.35) return;
-    this.last = s; this.pts.push({ s, l: lat, on }); if (this.pts.length > this.n) this.pts.shift();
+    this.last = s; this.pts.push({ line, s, l: lat, on }); if (this.pts.length > this.n) this.pts.shift();
     const m = this.pts.length;
     for (let k = 0; k < 2; k++) for (let i = 0; i < this.n; i++) {
       const p = this.pts[Math.min(i, m - 1)], o = (k * this.n + i) * 3, l = p.l + (k ? 1 : -1) * spread;
       for (let j = 0; j < 3; j++) {
-        const ll = l + (j - 1) * 0.085, w = this.track.toWorld(p.s, ll);
+        const ll = l + (j - 1) * 0.085, w = p.line.toWorld(p.s, ll);
         this.pos.set([w.x, w.y + 0.025, w.z], (o + j) * 3);
         this.a[o + j] = j === 1 && p.on ? Math.min(1, i / 50) : 0;
       }

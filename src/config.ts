@@ -22,6 +22,7 @@ export const PHYS = {
   boostTime: 2.6,
   boostPerArch: 10,    // percent
   boostPerGate: 3,
+  boostOffPiste: 1.9,  // percent per second on a side route
   stabilityRegen: 6.6,   // percent per second
 };
 
@@ -36,6 +37,9 @@ export const CHALLENGE = {
   caneCost: 13.5,
   landCost: 21,
   crookedSlip: 0.85,   // sideways slide that makes a landing crooked
+  bumps: 0.65,             // height of the lumps in the snow
+  bumpKick: 1.7,        // how hard a lump under one runner twists the sled
+  treeCost: 17,         // stability lost to a tree or boulder off the piste
   snowmanGap: 36,      // average metres between snowmen
   snowmanClear: 1.3,   // closest most may stand to the racing line; contact is at 1.12
   snowmanBlock: 0.4,   // share that stand right on the line, where there is room to swerve
@@ -88,6 +92,17 @@ export const SLALOMS = [
   { s0: 1765, s1: 1945, period: 90, amp: 3 },
 ];
 export const SIGNS = [54, 474, 990, 1566, 1672, 2008];
+
+/**
+ * Hidden ways down. Each leaves the piste at `from` and is back by `to`, distances along the piste,
+ * running about `out` metres off to one `side`. `wiggles` are bends as [metres, wavelength]; `slots` are
+ * the narrow gullies, as stretches of the route's own length; `lift` is how high it rides above the piste.
+ */
+export interface SideSpec { name: string; kind: 'pines' | 'gully'; from: number; to: number; side: number; out: number; lift: number; wiggles: [number, number][]; slots: [number, number][] }
+export const SIDE_ROUTES: SideSpec[] = [
+  { name: 'the whispering pines', kind: 'pines', from: 432, to: 2104, side: -1, out: 76, lift: 5, wiggles: [[11, 172], [2.4, 104]], slots: [] },
+  { name: 'the frozen gullies', kind: 'gully', from: 800, to: 2098, side: 1, out: 96, lift: 2, wiggles: [[8, 160], [2.4, 84]], slots: [[255, 365], [500, 655], [770, 860], [985, 1100]] },
+];
 
 /** Scarves and trailing lights. */
 export const CLOTH = {

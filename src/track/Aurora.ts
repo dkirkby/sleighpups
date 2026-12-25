@@ -38,18 +38,25 @@ export const auroraGLSL = (steps: number, sharp = 3000 * Math.min(1, steps / 26)
     vec3 sum = vec3(0.0); float inv = 1.0 / (v.y + 0.075); // the offset keeps far curtains above the hills
     for (int i = 0; i < ${steps}; i++) {
       float e = (float(i) + jitter) / float(${steps}), f = e * sqrt(e), h = 1.0 + 2.5 * f, w = 1.5 * sqrt(e); // finer steps low down, where it is brightest
-      vec2 p = v.xz * inv * h, q = p * 0.021 + vec2(0.31 + uT * 0.0011, 0.12 + uT * 0.0006);
-      vec2 warp = texture2D(uN, q * 0.8 + vec2(-uT * 0.0021, uT * 0.0013)).rg - 0.5;
-      float n = texture2D(uN, q + warp * vec2(0.13, 0.10)).r;
-      float d = abs(n - 0.5), sheet = exp(-d * d * ${sharp.toFixed(1)}) * ${(Math.sqrt(sharp / 3000)).toFixed(3)} + 0.13 * exp(-d * 26.0);
+      vec2 p = v.xz * inv * h, q = p * 0.021 + vec2(0.31 + uT * 0.0021, 0.12 + uT * 0.0012);
+      vec2 warp = texture2D(uN, q * 0.8 + vec2(-uT * 0.0055, uT * 0.0038)).rg - 0.5;
+      float n = texture2D(uN, q + warp * vec2(0.19, 0.15)).r;
+      // Toward the horizon each step strides further across the sheets, so they are thickened to match and dimmed to suit.
+      float stride = w * inv * ${(0.17 / steps).toFixed(4)}, k = ${sharp.toFixed(1)} * (1.0 - 0.72 * smoothstep(0.05, 0.6, f)), thin = 1.0 / (1.0 + k * stride * stride);
+      float d = abs(n - 0.5), sheet = exp(-d * d * k * thin) * sqrt(thin) * ${(Math.sqrt(sharp / 3000)).toFixed(3)} + 0.05 * exp(-d * 24.0);
       // Rays: brightness varies along the sheet but not with height, and ripples sideways.
-      float ray = texture2D(uN, p * 0.085 + vec2(uT * 0.006, -uT * 0.004)).g, slow = texture2D(uN, q * 0.45 + uT * 0.0019).g;
-      float glow = sheet * mix(0.22, 1.0, smoothstep(0.32, 0.72, ray)) * (0.25 + 1.2 * smoothstep(0.36, 0.62, slow));
-      float reach = 1.5 + 2.6 * (1.0 - ray); // brighter rays stand taller
+      float ray = texture2D(uN, p * 0.085 + vec2(uT * 0.016, -uT * 0.010)).g, slow = texture2D(uN, q * 0.45 + uT * 0.004).g;
+      // Surges of light that race along the curtains.
+      float surge = smoothstep(0.50, 0.68, texture2D(uN, q * 1.1 + vec2(uT * 0.021, uT * 0.009)).r);
+      float glow = sheet * mix(0.12, 1.25, smoothstep(0.32, 0.70, ray)) * (0.40 + 1.15 * smoothstep(0.34, 0.60, slow)) * (0.75 + 1.5 * surge);
+      float reach = 0.75 + 2.7 * (1.0 - ray) - 0.35 * surge; // brighter rays stand taller
       vec3 hue = mix(vec3(0.05, 1.0, 0.36), vec3(0.04, 0.66, 0.62), smoothstep(0.12, 0.45, f));
-      hue = mix(hue, vec3(0.58, 0.20, 0.86), smoothstep(0.32, 0.85, f));
-      hue += vec3(0.55, 0.05, 0.28) * (1.0 - smoothstep(0.0, 0.07, f)); // pink hem
+      hue = mix(hue, vec3(0.62, 0.16, 0.95), smoothstep(0.26, 0.62, f)); hue = mix(hue, vec3(0.95, 0.10, 0.34), smoothstep(0.60, 1.0, f)); // violet, then crimson, at the top
+      hue += vec3(0.85, 0.06, 0.42) * (0.6 + surge) * (1.0 - smoothstep(0.0, 0.07, f)); // pink hem
       sum += w * hue * glow * exp(-f * reach) * smoothstep(0.0, 0.05, f + 0.012);
     }
-    return sum * (${(6.4).toFixed(1)} / float(${steps})) * smoothstep(0.015, 0.13, v.y);
+    sum *= ${(15).toFixed(1)} / float(${steps}) * smoothstep(0.015, 0.13, v.y);
+    // Hold the brightest folds back just enough that they glow in colour instead of burning out to white.
+    float top = max(sum.r, max(sum.g, sum.b)); sum = mix(vec3(dot(sum, vec3(0.33))), sum, 1.35);
+    return max(sum, 0.0) / (1.0 + 0.85 * top);
   }`;

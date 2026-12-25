@@ -4,7 +4,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import './styles.css';
-import { CLOTH, COLORS, PHYS } from './config';
+import { CHALLENGE, CLOTH, COLORS, PHYS } from './config';
 import { buildKennel, Dog, DOGS, scarfTexture } from './entities/DogFactory';
 import { Owls } from './entities/Owls';
 import { Snowmen } from './entities/Snowmen';
@@ -12,6 +12,7 @@ import { DECK, RUNNER_X, Sled } from './entities/SledFactory';
 import { AudioEngine } from './fx/AudioEngine';
 import { Burst, RunnerTrail, setPointScale, Snowfall, SpeedLines } from './fx/Particles';
 import { softDot } from './fx/textures';
+import { BellRig, STRAP } from './physics/Bells';
 import { LightRope, ScarfTail } from './physics/Cloth';
 import { DogPack } from './physics/DogPhysics';
 import { autopilot, SledInput, SledPhysics } from './physics/SledPhysics';
@@ -19,11 +20,15 @@ import { isTouch, LEVELS, pickQuality } from './quality';
 import { bulbMaterial, Lights } from './track/LightsBuilder';
 import { buildSky, Props, Village } from './track/PropsBuilder';
 import { buildTerrain } from './track/TerrainBuilder';
+import type { SideRoute } from './track/SideRoute';
+import type { Obstacle } from './track/Line';
 import { Track } from './track/TrackSpline';
 import { HUD } from './ui/HUD';
+import { Loading, Stage } from './ui/Loading';
 import { clamp, damp, lerp, smoothstep } from './utils';
 
-type State = 'title' | 'playing' | 'finished';
+/** `ready` is parked at the top, waiting for the player to set off. */
+type State = 'title' | 'ready' | 'playing' | 'finished';
 const params = new URLSearchParams(location.search);
 const BEST_KEY = 'sleigh-pups-best';
 
@@ -34,24 +39,23 @@ class Game {
   private camera = new THREE.PerspectiveCamera(58, 1, 0.25, 6000);
   private composer?: EffectComposer;
   private bloom?: UnrealBloomPass;
-  private track = new Track();
-  sim = new SledPhysics(this.track);
+  private track = new Track(); sim = new SledPhysics(this.track);
   private pack = new DogPack();
-  private sled = new Sled();
+  private sled!: Sled;
   /** All dogs in all poses: kennel[dog][seat]. `dogs` are the three riding now, front to back. */
   private kennel: Dog[][] = []; private dogs: Dog[] = []; order = [0, 1, 2];
   private scarves: { tails: ScarfTail[] }[] = []; private ropes: LightRope[] = [];
   private flow = new THREE.Vector3(); private sledWas = new THREE.Vector3(); private slopeQ = new THREE.Quaternion();
-  private owls: Owls; private snowmen: Snowmen;
+  private owls!: Owls; private snowmen!: Snowmen;
   private fur = { uWind: { value: 0 }, uTime: { value: 0 } };
-  private lights: Lights; private props: Props; private village: Village;
-  private sky = buildSky(this.q.auroraSteps); private ambient = new THREE.HemisphereLight(0x7fa6e0, 0x8ea6cf, 1.15);
-  private snowfall: Snowfall; private spray = new Burst(2400, false, 1.3); private sparks = new Burst(900, true, 0.2);
-  private lines = new SpeedLines(); private trail: RunnerTrail;
+  private lights!: Lights; private props!: Props; private village!: Village;
+  private sky!: ReturnType<typeof buildSky>; private ambient = new THREE.HemisphereLight(0x7fa6e0, 0x8ea6cf, 1.15);
+  private snowfall!: Snowfall; private spray = new Burst(2400, false, 1.3); private sparks = new Burst(900, true, 0.2);
+  private lines = new SpeedLines(); private trail!: RunnerTrail;
   private moon = new THREE.DirectionalLight(0xc3d6ff, 2.5);
   private lantern = new THREE.PointLight(0xffb660, 4, 8, 1.6);
-  private audio = new AudioEngine();
-  private hud: HUD;
+  private audio = new AudioEngine(); private jingle = new BellRig();
+  private hud!: HUD;
   state: State = 'title';
   private keys = new Set<string>();
   private touches = new Map<number, number>();
@@ -71,13 +75,18 @@ class Game {
     this.renderer.info.autoReset = false; this.renderer.toneMapping = THREE.ACESFilmicToneMapping; this.renderer.toneMappingExposure = 1.05;
     this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.PCFShadowMap;
 
+  }
+
+  /** Build the world a piece at a time, telling `stage` what comes next so the loading screen can keep up. */
+  async build(stage: Stage) {
     const { scene } = this;
-    scene.fog = new THREE.FogExp2(COLORS.fog, 0.00125);
+    await stage('sky');
+    this.sky = buildSky(this.q.auroraSteps); scene.fog = new THREE.FogExp2(COLORS.fog, 0.00125);
     scene.fog.color.setRGB(0.15, 0.25, 0.42);
-    scene.add(this.sky, buildTerrain(this.track, this.q));
-    this.lights = new Lights(this.track, scene);
-    this.props = new Props(this.track, scene, this.q);
-    this.village = new Village(this.track, scene);
+    await stage('snow'); scene.add(this.sky, buildTerrain(this.track, this.q));
+    await stage('lights'); this.lights = new Lights(this.track, scene);
+    await stage('pines'); this.props = new Props(this.track, scene, this.q);
+    await stage('village'); this.village = new Village(this.track, scene);
 
     // Cool twilight against warm bulbs is the whole look.
     scene.add(this.ambient);
@@ -86,6 +95,7 @@ class Game {
     sc.camera.left = -34; sc.camera.right = 34; sc.camera.top = 46; sc.camera.bottom = -22; sc.camera.near = 1; sc.camera.far = 170; sc.bias = -0.0006; sc.normalBias = this.q.shadowSize < 2048 ? 0.14 : 0.06; sc.radius = 5;
     scene.add(this.moon, this.moon.target);
 
+    await stage('pups'); this.sled = new Sled();
     this.kennel = buildKennel(this.q.furShells, this.fur);
     this.kennel.forEach((poses) => poses.forEach((d, i) => { d.root.position.set([-0.1, 0.05, 0.09][i], DECK, [-0.5, 0.47, 1.42][i]); this.sled.bed.add(d.root); }));
     // Two loose scarf ends per dog, one long and one short, and two strings of lights off the tailboard.
@@ -97,26 +107,34 @@ class Game {
     const dot = softDot(), snowAt = (x: number, z: number) => { const p = this.track.project(x, z); return Math.abs(p.lat) < 9 ? this.track.surface(p.s, p.lat) : this.track.terrain(x, z).y; };
     this.ropes = [-1, 1].map((side) => new LightRope(27, side < 0 ? 4.7 : 5.2, side, COLORS.bulbs, bulbMaterial(), dot, snowAt));
     this.ropes.forEach((r) => scene.add(r.group));
-    this.snowmen = new Snowmen(this.track, snowAt); this.snowmen.place(this.sim.snowmen); scene.add(this.snowmen.group);
-    this.owls = new Owls(this.track, scene);
-    this.owls.onHoot = (kind, pan, volume, delay) => this.audio.hoot(kind, pan, volume, delay);
+    await stage('snowmen'); this.snowmen = new Snowmen(this.track, snowAt); this.snowmen.place(this.sim.snowmen); scene.add(this.snowmen.group);
+    await stage('owls'); this.owls = new Owls(this.track, scene);
+    this.owls.onHoot = (kind, at, volume, delay) => this.audio.hoot(kind, at, volume, delay);
     this.lantern.position.set(0, 1.75, -2.5); this.sled.root.add(this.lantern);
     scene.add(this.sled.root);
 
-    this.snowfall = new Snowfall(this.q.snow); this.trail = new RunnerTrail(this.track);
+    this.snowfall = new Snowfall(this.q.snow); this.trail = new RunnerTrail();
     scene.add(this.snowfall.points, this.spray.points, this.sparks.points, this.trail.mesh, this.camera);
     this.camera.add(this.lines.mesh);
 
     this.hud = new HUD(isTouch(), this.bestTime);
     this.hud.setMuted(this.audio.muted);
     this.shuffle();
-    this.hud.onStart = () => this.start(); this.hud.onRestart = () => this.start(); this.hud.onMute = () => { this.audio.unlock(); return this.audio.toggleMute(); };
-    this.setupComposer(); this.bindInput(canvas);
-    addEventListener('resize', () => this.resize()); this.resize();
+    this.hud.onStart = () => this.start(); this.hud.onRestart = () => this.restart(); this.hud.onPause = () => this.pause(!this.paused); this.hud.onMute = () => { this.audio.unlock(); return this.audio.toggleMute(); };
+    this.setupComposer();
+    addEventListener('resize', () => { this.resize(); if (this.paused) this.render(); }); this.resize();
+    document.addEventListener('visibilitychange', () => { if (document.hidden) this.pause(true); });
     this.poseSled(0);
+    // Shaders depend on where they draw to, so warm them up aimed at the same buffer the game will use.
+    await stage('shaders'); if (this.composer) this.renderer.setRenderTarget(this.composer.readBuffer);
+    await this.renderer.compileAsync(scene, this.camera); this.renderer.setRenderTarget(null);
+    await stage('frame'); this.tick(1 / 60); this.render(); this.renderer.getContext().finish();
+  }
+  /** Everything is ready and drawn: go. */
+  run() {
+    this.bindInput(this.renderer.domElement);
     if (this.auto) this.start();
     if (params.has('s')) this.jump(Number(params.get('s')));
-    this.renderer.compile(scene, this.camera);
     requestAnimationFrame((n) => { this.last = n; this.loop(n); });
   }
 
@@ -142,16 +160,18 @@ class Game {
     addEventListener('keydown', (e) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const k = e.code;
-      if (['Space', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(k)) e.preventDefault();
+      if (['Space', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(k) && !this.paused) e.preventDefault();
       if (e.repeat) return;
       this.audio.unlock(); this.keys.add(k);
       const act = k === 'Space' || k === 'Enter';
-      if (this.state === 'title') { if (act) { e.preventDefault(); this.start(); } }
-      else if (k === 'KeyR') this.start();
-      else if (this.state === 'finished') { if (act && this.finishedFor > 1.2) { e.preventDefault(); this.start(); } }
+      if (k === 'KeyP' || k === 'Escape') { this.pause(!this.paused); return; }
+      if (k === 'KeyM') { this.hud.setMuted(this.audio.toggleMute()); return; }
+      if (k === 'KeyR' && this.state !== 'title') { this.restart(); return; }
+      if (this.paused) { if (act && !(document.activeElement instanceof HTMLButtonElement)) { e.preventDefault(); this.pause(false); } return; } // else the button in focus answers
+      if (this.state === 'title' || this.state === 'ready') { if (act) { e.preventDefault(); this.start(); } }
+      else if (this.state === 'finished') { if (act && this.finishedFor > 1.2) { e.preventDefault(); this.restart(); } }
       else if (k === 'Space') this.pressBoost();
       if (k === 'KeyC') this.lowCam = !this.lowCam;
-      if (k === 'KeyM') this.hud.setMuted(this.audio.toggleMute());
     });
     addEventListener('keyup', (e) => this.keys.delete(e.code));
     addEventListener('blur', () => { this.keys.clear(); this.touches.clear(); });
@@ -163,8 +183,11 @@ class Game {
   }
   private pressBoost() {
     if (this.sim.boost >= 100) this.wantBoost = true;
-    else { this.audio.bark(1 + Math.random() * 0.3, 0, 0.7); this.bark = 0.7; }
+    else { this.woof(this.any(), 1.05, 0, 0.7); this.bark = 0.7; }
   }
+  private any() { return Math.floor(Math.random() * 3); }
+  /** Whoever sits in `seat` barks, in their own voice. */
+  private woof(seat: number, lift = 1, delay = 0, v = 1) { this.audio.bark(seat, this.order[seat], lift, delay, v); }
   private input(): SledInput {
     if (this.auto) return autopilot(this.sim);
     let steer = 0;
@@ -186,69 +209,102 @@ class Game {
   /** Forget cloth and rope motion after a teleport. */
   private settle() { this.scarves.forEach((s) => s.tails.forEach((t) => t.reset())); this.ropes.forEach((r) => r.reset()); this.owls.restart(); }
 
+  /** Set off down the mountain. */
   start() {
-    this.audio.unlock();
-    this.sim.deal(Math.floor(Math.random() * 2 ** 31)); this.snowmen.place(this.sim.snowmen);
-    this.sim.reset(); this.sim.launch(); this.pack.reset(); this.lights.reset(); this.props.reset(); this.trail.reset(); this.spray.clear(); this.sparks.clear();
-    this.wantBoost = false; this.acc = 0; this.shake = 0; this.finishedFor = 0;
-    if (this.state !== 'title') { this.camReady = false; this.shuffle(); }
+    if (this.state !== 'title' && this.state !== 'ready') return;
+    this.audio.unlock(); this.pause(false); this.prepare(); this.sim.launch();
     this.state = 'playing'; this.hud.show('playing');
     (document.activeElement as HTMLElement | null)?.blur();
-    this.bark = 1; this.audio.bark(1.2); this.audio.bark(0.9, 0.2);
+    this.bark = 1; this.woof(0, 1.05); this.woof(2, 1, 0.2);
   }
-  jump(s: number) { this.state = 'playing'; this.hud.show('playing'); this.sim.placeAt(s); this.snowmen.place(this.sim.snowmen); this.pack.reset(); this.trail.reset(); this.camReady = false; this.settle(); }
+  /** Back to the top with a reshuffled pack. Nothing moves until the player says so. */
+  restart() {
+    this.pause(false); this.dealt = false; this.prepare(); this.camReady = false; this.shuffle();
+    this.state = 'ready'; this.hud.show('ready'); this.hud.update(this.sim, 9);
+    if (this.auto) this.start();
+  }
+  private dealt = false;
+  /** A clean slate and fresh snowmen, laid out once per ride. */
+  private prepare() {
+    if (this.dealt) return; this.dealt = true;
+    this.sim.deal(Math.floor(Math.random() * 2 ** 31)); this.snowmen.place(this.sim.snowmen);
+    this.sim.reset(); this.pack.reset(); this.jingle.reset(); this.lights.reset(); this.props.reset(); this.trail.reset(); this.spray.clear(); this.sparks.clear();
+    this.wantBoost = false; this.acc = 0; this.shake = 0; this.finishedFor = 0;
+  }
+  /** Freeze or carry on. Only a ride in progress can be paused. */
+  pause(on: boolean) {
+    if (on === this.paused || (on && this.state !== 'playing')) return;
+    this.paused = on; this.keys.clear(); this.touches.clear(); this.hud.pause(on); this.audio.hold(on);
+  }
+  jump(s: number, route?: number) { this.state = 'playing'; this.hud.show('playing'); this.sim.placeAt(s, 19, route === undefined ? this.track : this.track.sides[route]); this.snowmen.place(this.sim.snowmen); this.pack.reset(); this.jingle.reset(); this.trail.reset(); this.camReady = false; this.settle(); }
+  /** The way down the sled is on now; distances along the run are measured on it. */
+  private get line() { return this.sim.line; }
+
+  /** A point beside or above the line being ridden, in the world. */
+  private spot(s: number, lat: number, up: number) { const w = this.line.toWorld(s, lat); return new THREE.Vector3(w.x, w.y + up, w.z); }
 
   private events() {
     for (const e of this.sim.events) switch (e.type) {
       case 'arch':
-        if (e.hit) { this.lights.collect(e.index); this.audio.arch(this.sim.lights); this.pack.excite(0.7); if (this.sim.boost >= 100) this.hud.toast('Boost ready!', 'warm'); }
+        if (e.hit) { this.lights.collect(e.index); this.audio.arch(this.sim.lights, this.spot(this.track.arches[e.index].s, this.track.arches[e.index].lat, 2.6)); this.pack.excite(0.7); if (this.sim.boost >= 100) this.hud.toast('Boost ready!', 'warm'); }
         break;
       case 'gate':
-        if (e.hit) this.audio.gate();
-        if (e.cane) { this.props.knock(e.index, e.cane); this.audio.cane(); this.shake = Math.max(this.shake, 0.25); this.puff(16, 1.4); }
+        const gate = this.track.gates[e.index]; if (e.hit) this.audio.gate(this.spot(gate.s, gate.lat, 1));
+        if (e.cane) { this.props.knock(e.index, e.cane); this.audio.cane(this.spot(gate.s, gate.lat + e.cane * CHALLENGE.gateGap / 2, 0.8)); this.shake = Math.max(this.shake, 0.25); this.puff(16, 1.4); }
         break;
-      case 'jump': this.pack.excite(0.6); this.audio.bark(1.25, 0.1, 0.6); break;
+      case 'jump': this.pack.excite(0.6); this.woof(this.any(), 1.15, 0.1, 0.6); break;
       case 'land':
         this.audio.thud(e.impact / 7); this.shake = Math.max(this.shake, Math.min(1, e.impact * 0.12)); this.puff(60 + e.impact * 22, 1 + e.impact * 0.3);
         if (e.crooked) this.hud.toast('Crooked landing!'); else if (e.air > 1) this.hud.toast('Big air!', 'warm');
         break;
       case 'bump': this.audio.thud(e.impact / 9); this.puff(14 + e.impact * 10, 0.9); this.shake = Math.max(this.shake, e.impact * 0.045); break;
-      case 'wall': this.audio.thud(e.impact / 5); this.shake = Math.max(this.shake, 0.4); this.puff(80, 1.7, e.side); break;
+      case 'wall': this.audio.thud(e.impact / 5, e.side); this.shake = Math.max(this.shake, 0.4); this.puff(80, 1.7, e.side); break;
       case 'snowman': {
         this.beam.setFromMatrixColumn(this.sled.root.matrixWorld, 0).setY(0).normalize();
         this.snowmen.burst(e.index, this.flow, { x: this.beam.x * e.side, z: this.beam.z * e.side, bite: e.bite, speed: e.speed });
-        this.audio.snowman(clamp(e.speed / 18, 0.4, 1) * (0.55 + 0.45 * e.bite)); this.audio.bark(1.3, 0.28, 0.7); this.pack.excite(0.5 + 0.4 * e.bite); this.shake = Math.max(this.shake, 0.3 + 0.4 * e.bite); this.hud.toast(e.bite < 0.8 ? 'Clipped one!' : 'Snowman!'); break;
+        this.audio.snowman(clamp(e.speed / 18, 0.4, 1) * (0.55 + 0.45 * e.bite), this.manAt(e.index)); this.woof(this.any(), 1.2, 0.28, 0.7); this.pack.excite(0.5 + 0.4 * e.bite); this.shake = Math.max(this.shake, 0.3 + 0.4 * e.bite); if (e.bite >= 0.8) this.hud.toast('Snowman!'); break;
       }
-      case 'brush': this.beam.setFromMatrixColumn(this.sled.root.matrixWorld, 0).setY(0).normalize(); this.snowmen.brush(e.index, e.side, this.beam, this.flow); this.audio.snap(); break;
-      case 'boost': this.audio.whoosh(); this.audio.packBark(); this.bark = 1.6; this.pack.excite(1.2); this.hud.toast('WOOF!', 'warm'); this.puff(130, 2); break;
-      case 'wobble': this.audio.wobble(); this.hud.toast('Whoa, pups!'); this.puff(240, 2.4); this.shake = 0.6; break;
+      case 'brush': this.beam.setFromMatrixColumn(this.sled.root.matrixWorld, 0).setY(0).normalize(); this.snowmen.brush(e.index, e.side, this.beam, this.flow); this.audio.snap(this.manAt(e.index)); break;
+      case 'knock': this.audio.thud(0.5 + e.impact / 16, e.side); if (e.what.kind === 'pine') this.audio.snap(this.spot(e.what.s, e.what.lat, 1.8)); this.woof(this.any(), 1.25, 0.25, 0.7); this.pack.excite(0.7); this.shake = Math.max(this.shake, 0.35 + e.impact * 0.02); this.puff(90, 1.8, e.side);
+        if (e.what.kind === 'pine') this.shed(e.what); break;
+      case 'line': if (e.line !== this.track) { this.hud.toast('Off piste!', 'warm'); this.woof(0, 1.1, 0.3, 0.8); this.pack.excite(0.8); this.owls.soon(); } break;
+      case 'boost': this.audio.whoosh(); this.woof(0, 1.05); this.woof(1, 1.05, 0.16); this.woof(2, 1.05, 0.3); this.woof(0, 1.12, 0.44, 0.7); this.bark = 1.6; this.pack.excite(1.2); this.hud.toast('WOOF!', 'warm'); this.puff(130, 2); break;
+      case 'wobble': this.audio.wobble(); this.woof(this.any(), 1.25, 0.2, 0.6); this.hud.toast('Whoa, pups!'); this.puff(240, 2.4); this.shake = 0.6; break;
       case 'finish': {
         const best = !this.auto && (!this.bestTime || this.sim.time < this.bestTime);
         if (best) { this.bestTime = this.sim.time; localStorage.setItem(BEST_KEY, String(this.sim.time)); this.hud.setBest(this.bestTime); }
-        this.state = 'finished'; this.finishedFor = 0; this.audio.finish(); this.pack.excite(1.4);
+        this.state = 'finished'; this.finishedFor = 0; this.audio.finish(this.village.origin.clone().setY(this.village.origin.y + 7)); [1.5, 1.75, 2].forEach((d, i) => this.woof((i * 2) % 3, 1, d)); this.pack.excite(1.4);
         this.hud.finish(this.sim, best); setTimeout(() => { if (this.state === 'finished') this.hud.show('finished'); }, 1500);
       }
     }
     this.sim.events = [];
   }
 
+  /** Middle of snowman `i`, wherever it stands. */
+  private manAt(i: number) { const m = this.sim.snowmen[i], w = (m.line ?? this.track).toWorld(m.s, m.lat); return new THREE.Vector3(w.x, w.y + 0.9, w.z); }
+
   private white = new THREE.Color(0.62, 0.74, 0.95);
   private v = new THREE.Vector3(); private beam = new THREE.Vector3();
   /** Burst of loose snow around the runners. */
   private puff(n: number, power: number, side = 0) {
-    const o = this.sled.root.position, th = this.track.heading(this.sim.s), f = this.sim.v * 0.55;
+    const o = this.sled.root.position, th = this.line.heading(this.sim.s), f = this.sim.v * 0.55;
     for (let i = 0; i < n; i++) {
       const a = Math.random() * 6.28, r = 0.4 + Math.random() * 0.8, sp = power * (0.5 + Math.random() * 1.4);
       this.spray.emit(o.x + Math.cos(a) * r + Math.cos(th) * side * 0.8, o.y + 0.08, o.z + Math.sin(a) * r * 1.7 + Math.sin(th) * side * 0.8,
         Math.cos(a) * sp + Math.sin(th) * f, 0.8 + Math.random() * power * 1.5, Math.sin(a) * sp - Math.cos(th) * f, 0.03 + Math.random() ** 2 * 0.13, 0.5 + Math.random() * 0.7, this.white, 0.75);
     }
   }
+  /** A bumped tree drops the snow off its boughs. */
+  private shed(tree: Obstacle) {
+    const w = this.line.toWorld(tree.s, tree.lat);
+    for (let i = 0; i < 170; i++) { const a = Math.random() * 6.28, h = 0.8 + Math.random() * 3.4, r = (1 - h / 5) * 1.5 * Math.sqrt(Math.random()); this.spray.emit(w.x + Math.cos(a) * r, w.y + h, w.z + Math.sin(a) * r, Math.cos(a) * 0.6, -Math.random(), Math.sin(a) * 0.6, 0.03 + Math.random() ** 2 * 0.14, 0.7 + Math.random() * 0.8, this.white, 0.8); }
+  }
   private sprayAcc = 0;
   private emitSpray(dt: number) {
     const p = this.sim; if (!p.grounded || p.v < 2) return;
     const carve = Math.abs(p.latV) * 0.35 + Math.abs(p.lean);
     this.sprayAcc += dt * p.v * (7 + carve * 24);
-    const m = this.sled.root.matrixWorld, th = this.track.heading(p.s);
+    const m = this.sled.root.matrixWorld, th = this.line.heading(p.s);
     while (this.sprayAcc > 1) {
       this.sprayAcc--;
       const side = Math.random() < 0.5 + 0.35 * Math.sign(p.lean) * Math.min(1, carve) ? 1 : -1;
@@ -266,20 +322,20 @@ class Game {
       this.v.randomDirection(); const sp = 9 + Math.random() * 3;
       this.sparks.emit(x, y, z, this.v.x * sp, this.v.y * sp, this.v.z * sp, 0.34, 1.2 + Math.random() * 0.8, c, 0.9, 3.2);
     }
-    this.audio.pop();
+    this.v.set(x, y, z); this.audio.pop(this.v.clone(), this.v.distanceTo(this.camera.position));
   }
 
   // ---------------------------------------------------------------- frame
   private pose = { s: 0, lat: 0, y: 0 };
   private poseSled(dt: number) {
-    const p = this.sim, r = this.sled.root, at = this.pose, k = this.state === 'title' ? 0 : this.acc;
+    const p = this.sim, r = this.sled.root, at = this.pose, k = this.state === 'title' || this.state === 'ready' ? 0 : this.acc;
     // Physics runs at a fixed 120 Hz, screens do not. Carry the pose on through the leftover time,
     // or the sled advances unevenly from frame to frame and everything tied to it jerks.
-    at.s = p.s + (p.v / Math.max(0.6, 1 - this.track.curvature(p.s) * p.lat)) * k; at.lat = p.lat + p.latV * k;
+    at.s = p.s + (p.v / Math.max(0.6, 1 - this.line.curvature(p.s) * p.lat)) * k; at.lat = p.lat + p.latV * k;
     at.y = p.y + p.vy * k; // not the surface ahead: just before a ramp's lip that is the drop beyond it
-    const w = this.track.toWorld(at.s, at.lat, at.y);
+    const w = this.line.toWorld(at.s, at.lat, at.y);
     r.position.set(w.x, w.y, w.z);
-    r.rotation.set(p.pitch.x, -this.track.heading(at.s) - p.yaw, p.roll.x, 'YXZ');
+    r.rotation.set(p.pitch.x, -this.line.heading(at.s) - p.yaw, p.roll.x, 'YXZ');
     this.sled.bed.position.y = p.squash.x;
     r.updateMatrixWorld(true);
     this.bark = Math.max(0, this.bark - dt * 1.6);
@@ -296,12 +352,12 @@ class Game {
   /** Scarves and light strings: fixed small steps, with their anchors sliding smoothly between frames. */
   private simCloth(dt: number) {
     if (dt <= 0) return;
-    const p = this.sim, r = this.sled.root, th = this.track.heading(p.s);
+    const p = this.sim, r = this.sled.root, th = this.line.heading(p.s);
     this.flow.copy(r.position).sub(this.sledWas).divideScalar(dt); if (this.flow.length() > 60) this.flow.set(0, 0, 0); this.sledWas.copy(r.position);
     const n = Math.max(1, Math.round(dt / CLOTH.dt)), h = dt / n; // whole frame, in even steps of about 1/120 s
     const balls = this.dogs.flatMap((d) => d.colliders), ground = r.position.y + 0.1;
     this.dogs.forEach((d, seat) => this.scarves[this.order[seat]].tails.forEach((t) => { t.aim(d.knot.matrixWorld, this.flow); for (let i = 1; i <= n; i++) t.step(i / n, this.t + i * h, p.v, balls, ground - 3, h); t.draw(); }));
-    this.back.set(-Math.sin(th), 0, Math.cos(th)); this.slopeQ.setFromEuler(this.euler.set(-Math.atan(this.track.slope(p.s - 3)), -th, 0, 'YXZ'));
+    this.back.set(-Math.sin(th), 0, Math.cos(th)); this.slopeQ.setFromEuler(this.euler.set(-Math.atan(this.line.slope(p.s - 3)), -th, 0, 'YXZ'));
     this.ropes.forEach((rope, i) => {
       this.corner.set((i ? 1 : -1) * 0.5, DECK + 0.33, 1.8).applyMatrix4(this.sled.bed.matrixWorld);
       rope.aim(this.corner, this.flow, this.back); for (let k = 1; k <= n; k++) rope.step(k / n, this.t + k * h, p.v, h); rope.draw(this.t, p.boostT > 0 ? 0.8 : 0, this.slopeQ);
@@ -309,7 +365,7 @@ class Game {
   }
 
   private frameCamera(dt: number) {
-    const p = this.sim, cam = this.camera, narrow = clamp(1.35 - cam.aspect, 0, 0.8);
+    const p = this.sim, cam = this.camera, line = this.line, narrow = clamp(1.35 - cam.aspect, 0, 0.8);
     let fov = 58;
     if (this.state === 'title') {
       const a = -0.62 + Math.sin(this.t * 0.16) * 0.5, r = 6.1 + narrow * 5, o = this.sled.root.position;
@@ -321,14 +377,16 @@ class Game {
     } else {
       const done = this.state === 'finished' ? smoothstep(0, 5, this.finishedFor) : 0;
       const back = (this.lowCam ? 4.3 : 5.3) + narrow * 3.4 + done * 2, high = (this.lowCam ? 1.75 : 3.0) + narrow * 1.2 + done * 0.6;
-      const cs = this.pose.s - back, cl = clamp(this.pose.lat * 0.86 - (this.lowCam ? 1.9 : 3.1) + p.latV * 0.12 + done * -1.5, -7.9, 7.9);
-      const w = this.track.toWorld(cs, cl), ground = w.y;
-      const sledY = this.sled.root.position.y + this.track.slope(this.pose.s) * back * 0.85;
+      // Tuck in behind the sled where the trees or the rocks close in.
+      const cs = this.pose.s - back, room = line === this.track ? 7.9 : Math.max(0.9, Math.min(line.halfWidth(cs), line.halfWidth(this.pose.s)) - 0.9), off = Math.min(this.lowCam ? 1.9 : 3.1, room * 0.62);
+      const cl = clamp(this.pose.lat * 0.86 - off + p.latV * 0.12 + done * -1.5, -room, room);
+      const w = line.toWorld(cs, cl), ground = w.y;
+      const sledY = this.sled.root.position.y + line.slope(this.pose.s) * back * 0.85;
       this.v.set(w.x, Math.max(lerp(ground, sledY, 0.55) + high, ground + 1.0), w.z);
-      const a = this.track.toWorld(this.pose.s + 7.5, this.pose.lat * 0.72 + 0.95 + done * (cam.aspect > 1.2 ? 2.6 : 0), 0), aim = new THREE.Vector3(a.x, this.sled.root.position.y - this.track.slope(this.pose.s) * 7.5 + 1.25 + done * 2.2, a.z);
+      const a = line.toWorld(this.pose.s + 7.5, this.pose.lat * 0.72 + Math.min(0.95, room * 0.2) + done * (cam.aspect > 1.2 ? 2.6 : 0), 0), aim = new THREE.Vector3(a.x, this.sled.root.position.y - line.slope(this.pose.s) * 7.5 + 1.25 + done * 2.2, a.z);
       if (!this.camReady) { this.camPos.copy(this.v); this.camAim.copy(aim); this.camReady = true; }
       // Track forward motion exactly and ease only the offsets, so speed never opens a gap.
-      const dir = this.track.heading(this.pose.s), mv = p.v * dt, lead = -this.track.slope(this.pose.s) * mv;
+      const dir = line.heading(this.pose.s), mv = p.v * dt, lead = -line.slope(this.pose.s) * mv;
       for (const q of [this.camPos, this.camAim]) { q.x += Math.sin(dir) * mv; q.z -= Math.cos(dir) * mv; q.y += lead; }
       const k = 1 - Math.exp(-dt * 5.5), ky = 1 - Math.exp(-dt * 6.5);
       this.camPos.x += (this.v.x - this.camPos.x) * k; this.camPos.z += (this.v.z - this.camPos.z) * k; this.camPos.y += (this.v.y - this.camPos.y) * ky;
@@ -345,36 +403,49 @@ class Game {
     setPointScale(this.renderer.domElement.height, cam.fov);
   }
 
+  private ear = { speed: 0, lean: 0, grounded: true, walls: 0, trees: 0, time: 0 };
+  /** Tell the sound engine where everything on the sled is, and what stands around it. */
+  private hear(riding: boolean) {
+    const { at } = this.audio, p = this.sim, line = this.line, bed = this.sled.bed.matrixWorld, on = (v: THREE.Vector3, x: number, y: number, z: number) => v.set(x, y, z).applyMatrix4(bed);
+    on(at.sled, 0, 0.2, 0); at.flanks.forEach((v, i) => on(v, i ? RUNNER_X : -RUNNER_X, 0, 0.4)); this.dogs.forEach((d, i) => at.dogs[i].setFromMatrixPosition(d.knot.matrixWorld));
+    at.straps.forEach((v, i) => { if (i < 2) on(v, i ? STRAP.x : -STRAP.x, STRAP.y, 0.24); else on(v, 0, i === 2 ? STRAP.y : 0.7, i === 2 ? STRAP.tail : -1.5); });
+    const side = line === this.track ? undefined : line as SideRoute, e = this.ear, deep = side ? smoothstep(0, 90, p.s) * smoothstep(0, 90, side.length - p.s) : 0;
+    e.walls = side?.kind === 'gully' ? smoothstep(7, 3.2, side.halfWidth(p.s)) * deep : 0; e.trees = side?.kind === 'pines' ? deep : 0;
+    e.speed = riding ? p.v : 0; e.lean = p.lean; e.grounded = p.grounded; e.time = this.t; this.audio.frame(this.camera, e);
+  }
+
   /** Advance everything by real time `dt`. */
   tick(dt: number) {
     this.t += dt;
-    if (this.state !== 'title') {
+    const riding = this.state === 'playing' || this.state === 'finished';
+    if (riding) {
       this.acc += dt;
       const input = this.input();
-      while (this.acc >= PHYS.dt) { this.acc -= PHYS.dt; this.sim.step(input); this.pack.step(this.sim); input.boost = this.auto; }
+      const lively = Math.max(...this.pack.dogs.map((d) => d.excite)) * (this.state === 'finished' ? 1 : 0.35);
+      for (let n = 0; this.acc >= PHYS.dt; n++) { this.acc -= PHYS.dt; this.sim.step(input); this.pack.step(this.sim); this.jingle.step(this.sim, lively, n * PHYS.dt); input.boost = this.auto; }
       this.wantBoost = false;
       this.events(); this.emitSpray(dt);
-      this.trail.update(this.sim.s - 1.2, this.sim.lat, this.sim.grounded, RUNNER_X);
-    } else for (let a = dt; a > 0; a -= PHYS.dt) this.pack.step(this.sim);
+      this.trail.update(this.line, this.sim.s - 1.2, this.sim.lat, this.sim.grounded, RUNNER_X);
+    } else for (let a = dt, n = 0; a > 0; a -= PHYS.dt, n++) { this.pack.step(this.sim); this.jingle.step(this.sim, 0, n * PHYS.dt); }
     if (this.state === 'finished') { this.finishedFor += dt; if (this.finishedFor < 25) this.fireworks(dt); }
     const p = this.sim;
     this.poseSled(dt); this.simCloth(dt); this.frameCamera(dt);
     this.snowmen.update(dt, this.sled.root, this.flow, this.dogs.flatMap((d) => d.colliders), this.camera.position);
     this.owls.update(p, this.v.copy(this.sled.root.position).setY(this.sled.root.position.y + 1.6), this.camera, dt);
     this.fur.uTime.value = this.t; this.fur.uWind.value = clamp(p.v / 26, 0.05, 1.2);
-    this.sled.update(this.t, p.boostT > 0 ? 1 : 0); this.lantern.intensity = 3.6 + (p.boostT > 0 ? 5 : 0) + Math.sin(this.t * 7) * 0.3;
-    this.lights.update(p.s, dt); this.props.update(p.s, dt); this.village.update(this.camera.position, dt);
+    this.sled.update(this.t, p.boostT > 0 ? 1 : 0, this.jingle); this.lantern.intensity = 3.6 + (p.boostT > 0 ? 5 : 0) + Math.sin(this.t * 7) * 0.3;
+    this.lights.update(p.progress, dt); this.props.update(p.progress, dt, p.line); this.village.update(this.camera.position, dt);
     this.sky.position.copy(this.camera.position); this.sky.userData.time.value = this.t + 40;
     // The aurora breathes a little green into the light on the snow.
-    const breath = 0.5 + 0.5 * Math.sin(this.t * 0.21) * Math.sin(this.t * 0.13 + 1); this.ambient.color.setRGB(0.21 - breath * 0.03, 0.38 + breath * 0.06, 0.745 - breath * 0.05);
+    const breath = 0.5 + 0.5 * Math.sin(this.t * 0.5) * Math.sin(this.t * 0.31 + 1); this.ambient.color.setRGB(0.2 - breath * 0.05, 0.37 + breath * 0.15, 0.74 - breath * 0.08);
     this.snowfall.update(this.camera.position, dt); this.spray.update(dt); this.sparks.update(dt);
     this.lines.update(this.state === 'playing' ? clamp((p.v - 18) / 9, 0, 1) : 0, dt);
     // Moon from over the left shoulder; snap the shadow box to texels so edges do not crawl.
-    const o = this.sled.root.position, th = this.track.heading(p.s), texel = 68 / this.q.shadowSize * 4;
+    const o = this.sled.root.position, th = this.line.heading(p.s), texel = 68 / this.q.shadowSize * 4;
     const mx = Math.round((o.x + Math.sin(th) * 12) / texel) * texel, mz = Math.round((o.z - Math.cos(th) * 12) / texel) * texel, my = Math.round(o.y / texel) * texel;
     this.moon.target.position.set(mx, my, mz); this.moon.position.set(mx - 40, my + 47, mz + 44);
-    this.audio.ride(this.state === 'title' ? 0 : p.v, p.lean, p.grounded);
-    if (this.state !== 'title') this.hud.update(p, dt);
+    this.hear(riding); this.audio.ring(this.jingle.collect());
+    if (riding) this.hud.update(p, dt);
   }
   render() { this.renderer.info.reset(); if (this.composer) this.composer.render(); else this.renderer.render(this.scene, this.camera); }
 
@@ -400,13 +471,16 @@ class Game {
   }
   /** Debug: run ahead without rendering every frame. */
   skip(seconds: number) { for (let i = 0; i < seconds * 60; i++) this.tick(1 / 60); this.render(); return this.stats(); }
-  stats() { const p = this.sim, i = this.renderer.info.render; return { state: this.state, s: +p.s.toFixed(1), v: +p.v.toFixed(1), t: +p.time.toFixed(1), lights: p.lights, q: this.q.name, calls: i.calls, tris: i.triangles }; }
+  stats() { const p = this.sim, i = this.renderer.info.render; return { state: this.state, line: p.line === this.track ? 'piste' : (p.line as SideRoute).name, s: +p.s.toFixed(1), v: +p.v.toFixed(1), t: +p.time.toFixed(1), lights: p.lights, q: this.q.name, calls: i.calls, tris: i.triangles }; }
 }
 
+const loading = new Loading();
 try {
   const game = new Game();
-  if (params.has('debug')) Object.assign(window, { game });
+  await game.build(loading.stage);
+  game.run(); loading.done();
+  if (params.has('debug')) { Object.assign(window, { game }); console.info('Loaded', JSON.stringify(loading.report())); }
 } catch (err) {
-  console.error(err);
+  console.error(err); loading.fail();
   document.body.insertAdjacentHTML('beforeend', '<div id="fatal">Sleigh Pups needs WebGL 2. Try an up-to-date browser with graphics acceleration turned on.</div>');
 }

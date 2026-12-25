@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 import { COLORS } from '../config';
+import { BellRig } from '../physics/Bells';
 import { woodTexture } from '../fx/textures';
 import { bulbMaterial } from '../track/LightsBuilder';
 import { between, xform } from '../track/instancing';
+import { SleighBells } from './SleighBells';
 
 /** Height of the bed above the snow; dogs stand on it. */
 export const DECK = 0.42;
@@ -17,6 +19,7 @@ export class Sled {
   private bulbs: THREE.InstancedMesh;
   private hues: THREE.Color[] = [];
   private c = new THREE.Color();
+  private bells = new SleighBells();
 
   constructor() {
     const map = woodTexture();
@@ -128,10 +131,11 @@ export class Sled {
     this.bulbs.frustumCulled = caps.frustumCulled = false;
     this.bed.add(this.bulbs, caps);
 
-    this.root.add(this.bed);
+    this.bed.add(this.bells.group); this.root.add(this.bed);
   }
 
-  update(t: number, glow: number) {
+  update(t: number, glow: number, bells?: BellRig) {
+    if (bells) this.bells.update(bells);
     for (let i = 0; i < this.hues.length; i++) {
       const b = 1.9 + 0.5 * Math.sin(t * 3 + i * 1.9) + glow * 2.2;
       this.bulbs.setColorAt(i, this.c.copy(this.hues[i]).multiplyScalar(b));

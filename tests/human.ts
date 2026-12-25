@@ -12,7 +12,7 @@ export function humanRun(track: Track, seed: number) {
   const gauss = () => Math.sqrt(-2 * Math.log(rnd() + 1e-9)) * Math.cos(6.283 * rnd());
   const targets = [...track.arches, ...track.gates].map((t) => ({ s: t.s, lat: t.lat, err: gauss() * 0.75 })).sort((a, b) => a.s - b.s);
   const lag = Math.round(0.23 / PHYS.dt), past: { lat: number; latV: number }[] = [];
-  const out = { lights: 0, gates: 0, canes: 0, walls: 0, crooked: 0, wobbles: 0, snowmen: 0, clipped: 0, brushed: 0, lost: 0, time: 0 };
+  const out = { lights: 0, gates: 0, canes: 0, walls: 0, crooked: 0, wobbles: 0, snowmen: 0, clipped: 0, brushed: 0, lost: 0, time: 0, strayed: 0 };
   let steer = 0, hold = 0;
   p.launch();
   while (!p.finished && p.time < 400) {
@@ -39,7 +39,7 @@ export function humanRun(track: Track, seed: number) {
     }
     p.events = [];
   }
-  out.lights = p.lights; out.time = p.time;
+  out.lights = p.lights; out.time = p.time; out.strayed = p.detour ? 1 : 0;
   return out;
 }
 export function average(track: Track, n = 40) {

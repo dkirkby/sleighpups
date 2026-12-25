@@ -107,6 +107,8 @@ export class Lights {
         const outside = Math.abs(track.curvature(s)) > 0.004 && Math.sign(track.curvature(s)) === -side;
         if (!outside && noise2(s * 0.017, side * 5 + 40) < -0.28) { prev = null; continue; }
         const w = track.toWorld(s, side * TRACK.fenceLat);
+        // Nothing marks where the side routes slip away but a missing stretch of fence.
+        if (track.sides.some((r) => { const q = r.project(w.x, w.z); return Math.abs(q.lat) < r.halfWidth(q.s) + 0.9 && q.s > -9 && q.s < r.length + 20; })) { prev = null; continue; }
         posts.add(s, xform(w.x, w.y, w.z, -track.heading(s) + (rnd() - 0.5) * 0.12, 1, 0.94 + rnd() * 0.14, 1, (rnd() - 0.5) * 0.06, (rnd() - 0.5) * 0.06));
         if (prev) {
           for (const h of [0.95, 0.5]) rails.add(s - step / 2, between({ ...prev, y: prev.y + h + (rnd() - 0.5) * 0.05 }, { ...w, y: w.y + h + (rnd() - 0.5) * 0.05 }, 0.09, 0.16));

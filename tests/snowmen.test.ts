@@ -10,8 +10,8 @@ it('deals a different, crowded but avoidable set of snowmen each time', () => {
   const seen = new Set<string>(); let total = 0;
   for (let seed = 1; seed <= 40; seed++) {
     const p = new SledPhysics(track, seed); seen.add(p.snowmen.map((m) => m.s.toFixed(0)).join());
-    total += p.snowmen.length; expect(p.snowmen.length).toBeGreaterThan(29);
-    for (const m of p.snowmen) {
+    const men = p.snowmen.filter((m) => !m.line); total += men.length; expect(men.length).toBeGreaterThan(29);
+    for (const m of men) {
       expect(Math.abs(m.lat)).toBeLessThan(5.8); expect(RAMPS.some((r) => m.s > r.s - 30 && m.s < r.s + r.len + 24)).toBe(false);
       // Either clear of the racing line, or with room to swerve before the next arch or gate.
       if (Math.abs(track.idealLat(m.s) - m.lat) < 1.2) expect(Math.min(...[...track.arches, ...track.gates].map((a) => Math.abs(a.s - m.s)))).toBeGreaterThan(11);
