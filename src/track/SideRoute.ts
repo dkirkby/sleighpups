@@ -4,6 +4,9 @@ import { Line } from './Line';
 import type { Track } from './TrackSpline';
 
 const BEFORE = 70, AFTER = 100, WALL = 3.4;
+/** A stretch of gully wall cut back at an angle so that the rock face there looks up the trail: its middle, which wall, and which carving it holds. */
+export interface Nook { s: number; side: number; scene: number }
+export const NOOK = { count: 12, long: 11, deep: 3.6, slack: 1.1 }; // slack is the room left behind the carved slab
 /** How far above the turning the tracks begin to leave the racing line. */
 export const LEAD = 115;
 
@@ -17,6 +20,7 @@ export class SideRoute extends Line {
   private own: Float64Array; private apart: Float64Array; private along: Float64Array; private zTop: number; private zEnd: number;
   private leadFrom: number;
   private rollers: { s: number; h: number }[] = [];
+  readonly nooks: Nook[] = [];
 
   constructor(private main: Track, readonly spec: SideSpec, readonly index: number) {
     super(-BEFORE, 0);
@@ -65,6 +69,12 @@ export class SideRoute extends Line {
         this.obstacles.push({ s, lat: (rnd(i, 2) - 0.5) * 6.4, r: 0.6 + rnd(i, 3) * 0.5, kind: 'rock', hit: false });
       }
       this.rollers.push(...spec.slots.map(([a]) => ({ s: a - 6, h: 1.1 })));
+      // Spread through the narrows, on the outside of a bend where there is one, as that wall comes into view first.
+      const room = spec.slots.map(([a, b]) => b - a - 30), total = room.reduce((a, b) => a + b, 0);
+      for (let i = 0; i < NOOK.count; i++) {
+        let d = ((i + 0.5) / NOOK.count) * total, k = 0; while (d > room[k]) d -= room[k++];
+        const s = spec.slots[k][0] + 15 + d, turn = this.heading(s + 6) - this.heading(s - 18); this.nooks.push({ s, side: Math.abs(turn) > 0.06 ? -Math.sign(turn) : i % 2 ? 1 : -1, scene: i });
+      }
     }
   }
 
@@ -97,21 +107,28 @@ export class SideRoute extends Line {
   /** Whether a point lies in the clearing between the piste and the way in. */
   clearing(m: number, lat: number) { const a = lat * this.side; return m > this.spec.from - 8 && m < this.spec.from + 165 && a > 0 && a < this.fromPiste(m - this.spec.from) + 5.5; }
 
+  /** How far the wall on one side is cut back at `s`, and how smoothly it has been dressed there, 0 to 1. */
+  nook(s: number, side: number): [number, number] {
+    for (const n of this.nooks) if (n.side === side) { const d = s - n.s + NOOK.long / 2; if (d > -5 && d < NOOK.long + 3) { const plain = smoothstep(-4.5, -1, d) * (1 - smoothstep(NOOK.long - 0.5, NOOK.long + 2.5, d)); return [plain * (NOOK.deep * clamp(1 - d / NOOK.long, 0, 1) + NOOK.slack), plain]; } }
+    return NONE;
+  }
   /** How high the rock stands on each side, above the bed. */
   private crag(s: number, side: number) {
     if (this.kind === 'pines') return 0;
-    return lerp(2.6, 13, this.narrow(s)) * (0.8 + 0.42 * noise2(s * 0.045, side * 9 + this.seed)) * smoothstep(38, 52, this.at(this.apart, s));
+    const H = lerp(2.6, 13, this.narrow(s)) * (0.8 + 0.42 * noise2(s * 0.045, side * 9 + this.seed)) * smoothstep(38, 52, this.at(this.apart, s));
+    return H + Math.max(0, 9 - H) * this.nook(s, side)[1]; // always tall enough to hold a carving
   }
   private bed(s: number, lat: number) {
     const a = Math.abs(lat), w = this.halfWidth(s), u = a - w;
-    let h = -this.bank(s) * clamp(lat, -w - 2, w + 2) + 0.16 * noise2(s * 0.075, lat * 0.12 + this.seed) + 0.07 * noise2(s * 0.24, lat * 0.35);
+    const [back, plain] = u > -1 ? this.nook(s, Math.sign(lat)) : NONE;
+    let h = -this.bank(s) * clamp(lat, -w - 2, w + 2) * (1 - 0.75 * plain * smoothstep(-0.4, 0.6, u)) + 0.16 * noise2(s * 0.075, lat * 0.12 + this.seed) + 0.07 * noise2(s * 0.24, lat * 0.35);
     for (const r of this.rollers) { const d = s - r.s; if (d > -11 && d < 6) h += r.h * (d < 0 ? smoothstep(-11, 0.5, d) : 1 - smoothstep(-0.5, 6, d)); }
     if (this.kind === 'pines') h += 0.75 * smoothstep(-1, 1.7, u) + 0.35 * smoothstep(1, 7, u) * (1 + noise2(s * 0.09, lat * 0.2));
     else {
       h += 0.5 * smoothstep(-0.55 * w, 0.2, u);
-      const H = this.crag(s, Math.sign(lat));
+      const H = this.crag(s, Math.sign(lat)), v = u - back;
       // Steps and ledges, so the rock face is not one smooth ramp.
-      if (H > 0 && u > 0) { const c = u + 0.45 * noise2(s * 0.32, H) * smoothstep(0, 0.8, u); h += H * (0.62 * smoothstep(0.1, 1.5, c) + 0.38 * smoothstep(1.7, WALL, c)) + noise2(s * 0.4, lat * 0.55) * 0.9 * smoothstep(1, 3, u) * Math.min(1, H / 6); }
+      if (H > 0 && v > 0) { const c = v + 0.45 * noise2(s * 0.32, H) * smoothstep(0, 0.8, v) * (1 - plain); h += H * (0.62 * smoothstep(0.1, 1.5, c) + 0.38 * smoothstep(1.7, WALL, c)) + noise2(s * 0.4, lat * 0.55) * 0.9 * smoothstep(1, 3, v) * Math.min(1, H / 6) * (1 - 0.7 * plain); }
     }
     return h + (u < 0.6 ? this.bumps(s, lat, 1.25) * smoothstep(0.6, -0.4, u) : 0);
   }
@@ -119,7 +136,8 @@ export class SideRoute extends Line {
   /** Where to put the terrain's fine columns in the row at `z`, whose middle is at `cx`. */
   strip(z: number, cx: number) {
     const s = this.sAtZ(z), c = this.centre(s), inside = z < this.z[1] && z > this.zEnd;
-    return { x: inside ? c.x : cx + c.x - this.main.centre(this.main.sAtZ(c.z)).x, half: this.halfWidth(clamp(s, 0, this.length)), cos: Math.cos(c.heading) };
+    return { x: inside ? c.x : cx + c.x - this.main.centre(this.main.sAtZ(c.z)).x, half: this.halfWidth(clamp(s, 0, this.length)), cos: Math.cos(c.heading), back: [-1, 1].map((e) => { // a row runs straight across the valley, so on a slant it meets the wall further along
+      const half = this.halfWidth(clamp(s, 0, this.length)); let b = 0; if (inside) for (let i = 0; i < 3; i++) b = this.nook(s + e * (half + b) * Math.tan(c.heading), e)[0]; return b; }) };
   }
 
   surface(s: number, lat: number) {
@@ -131,15 +149,16 @@ export class SideRoute extends Line {
   shape(x: number, z: number) {
     if (z > this.zTop || z < this.zEnd || Math.abs(x - this.at(this.x, this.sAtZ(z))) > 70) return null;
     const { s, lat } = this.project(x, z); if (s < 0 || s > this.length) return null;
-    const w = this.halfWidth(s), a = Math.abs(lat), rocky = this.kind === 'gully';
-    const weight = this.at(this.own, s) * (1 - smoothstep(w + WALL + 0.6, w + (rocky ? 25 : 15), a));
+    const w = this.halfWidth(s), a = Math.abs(lat), rocky = this.kind === 'gully', back = rocky ? this.nook(s, Math.sign(lat))[0] : 0;
+    const weight = this.at(this.own, s) * (1 - smoothstep(w + back + WALL + 0.6, w + (rocky ? 25 : 15), a));
     const H = rocky ? this.crag(s, Math.sign(lat)) : 0;
     return {
       s, lat, weight, y: weight > 0 ? this.at(this.y, s) + this.bed(s, lat) : 0,
-      rock: rocky ? smoothstep(0.1, 0.9, a - w) * (1 - smoothstep(w + 16, w + 26, a)) * smoothstep(1, 3, H) : 0,
+      rock: rocky ? smoothstep(0.1, 0.9, a - w - back) * (1 - smoothstep(w + 16, w + 26, a)) * smoothstep(1, 3, H) : 0,
       /** Light lost between the walls, or under the trees. */
       shade: rocky ? this.narrow(s) * 0.5 * (1 - smoothstep(w, w + 3, a)) * smoothstep(3, 10, H) : 0.16 * this.at(this.own, s) * (1 - smoothstep(w + 6, w + 20, a)),
     };
   }
 }
+const NONE: [number, number] = [0, 0];
 const diffAt = (z: Float64Array, i: number, n: number) => { const p = Math.max(0, i - 1), q = Math.min(n - 1, i + 1); return (z[q] - z[p]) / (q - p); };

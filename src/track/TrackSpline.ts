@@ -51,9 +51,10 @@ export class Track extends Line {
 
     for (let i = 0; i < TRACK.arches; i++) {
       let s = 40 + i * 48.4;
-      // An arch beside a jump moves to the landing so you fly through it.
-      for (const r of RAMPS) if (s > r.s - 9 && s < r.s + r.len + 13) s = r.s + r.len + 13;
-      this.arches.push({ s, lat: this.idealLat(s) });
+      // An arch beside a jump moves on to the landing. Bigger jumps carry further, and its top is solid.
+      for (const r of RAMPS) { const land = r.s + r.len + r.h * 20; if (s > r.s - 9 && s < land) s = land; }
+      const lat = this.idealLat(s); this.arches.push({ s, lat });
+      for (const leg of [-1, 1]) this.obstacles.push({ s, lat: lat + leg * CHALLENGE.hoop.r, r: CHALLENGE.hoop.thick, kind: 'hoop', hit: false, hoop: { arch: i, leg } });
     }
     for (const sl of SLALOMS) {
       for (let s = sl.s0 + 8; s < sl.s1; s += 24.5) {

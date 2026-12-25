@@ -287,7 +287,9 @@ class Game {
         this.audio.snowman(clamp(e.speed / 18, 0.4, 1) * (0.55 + 0.45 * e.bite), this.manAt(e.index)); this.yelp(e.jolt, e.side * (1 - e.bite)); this.pack.excite(0.5 + 0.4 * e.bite); this.shake = Math.max(this.shake, 0.3 + 0.4 * e.bite); if (e.bite >= 0.8) this.hud.toast('Snowman!'); break;
       }
       case 'brush': this.beam.setFromMatrixColumn(this.sled.root.matrixWorld, 0).setY(0).normalize(); this.snowmen.brush(e.index, e.side, this.beam, this.flow); this.audio.snap(this.manAt(e.index)); break;
-      case 'knock': this.audio.thud(0.5 + e.impact / 16, e.side); if (e.what.kind === 'pine') this.audio.snap(this.spot(e.what.s, e.what.lat, 1.8)); this.yelp(e.jolt, e.side); this.pack.excite(0.7); this.shake = Math.max(this.shake, 0.35 + e.impact * 0.02); this.puff(90, 1.8, e.side);
+      case 'knock':
+        if (e.what.hoop) { this.clang(e.what, e.side, e.jolt); break; }
+        this.audio.thud(0.5 + e.impact / 16, e.side); if (e.what.kind === 'pine') this.audio.snap(this.spot(e.what.s, e.what.lat, 1.8)); this.yelp(e.jolt, e.side); this.pack.excite(0.7); this.shake = Math.max(this.shake, 0.35 + e.impact * 0.02); this.puff(90, 1.8, e.side);
         if (e.what.kind === 'pine') this.shed(e.what); break;
       case 'line': if (e.line !== this.track) { this.hud.toast('Off piste!', 'warm'); this.woof(0, 1.1, 0.3, 0.8); this.pack.excite(0.8); this.owls.soon(); } break;
       case 'boost': this.audio.whoosh(); this.woof(0, 1.05); this.woof(1, 1.05, 0.16); this.woof(2, 1.05, 0.3); this.woof(0, 1.12, 0.44, 0.7); this.bark = 1.6; this.pack.excite(1.2); this.hud.toast('WOOF!', 'warm'); this.puff(130, 2); break;
@@ -316,6 +318,14 @@ class Game {
         Math.cos(a) * sp + Math.sin(th) * f, 0.8 + Math.random() * power * 1.5, Math.sin(a) * sp - Math.cos(th) * f, 0.03 + Math.random() ** 2 * 0.13, 0.5 + Math.random() * 0.7, this.white, 0.75);
     }
   }
+  /** A hoop takes a blow on one leg: it rocks, its lights rattle, and a few bulbs burst. */
+  private clang(what: Obstacle, side: number, jolt: number) {
+    const hard = clamp(jolt / 7, 0.15, 1), { arch, leg } = what.hoop!, w = this.line.toWorld(what.s, what.lat), th = this.line.heading(what.s), f = this.sim.v * 0.4;
+    this.lights.strike(arch, leg, side, hard); this.audio.thud(0.3 + 0.5 * hard, side); this.audio.hoop(this.spot(what.s, what.lat, leg ? 1.2 : 2.8), hard); this.yelp(jolt, side);
+    this.pack.excite(0.5); this.shake = Math.max(this.shake, 0.28 + 0.35 * hard); this.puff(30 + 60 * hard, 1.6, side);
+    for (let i = 0; i < 10 + 26 * hard; i++) { const a = Math.random() * 6.28, sp = 0.6 + Math.random() * 2.2; this.spray.emit(w.x, w.y + (leg ? 0.3 : 2.4) + Math.random() * (leg ? 1.6 : 0.5), w.z, Math.cos(a) * sp + Math.sin(th) * f, 0.4 + Math.random() * 2, Math.sin(a) * sp - Math.cos(th) * f, 0.02 + Math.random() * 0.03, 0.4 + Math.random() * 0.6, this.ember, 1); }
+  }
+  private ember = new THREE.Color(2.6, 1.5, 0.55);
   /** A bumped tree drops the snow off its boughs. */
   private shed(tree: Obstacle) {
     const w = this.line.toWorld(tree.s, tree.lat);

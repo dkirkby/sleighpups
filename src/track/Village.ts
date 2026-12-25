@@ -328,7 +328,7 @@ function finishTexture() {
   const c = el.getContext('2d')!;
   c.fillStyle = '#8e1f26'; c.fillRect(0, 0, 1660, 170);
   c.strokeStyle = '#ffe2a8'; c.lineWidth = 8; c.strokeRect(12, 12, 1636, 146);
-  c.fillStyle = '#fff4dc'; c.font = '900 108px "Avenir Next Condensed", "Arial Narrow", Arial, sans-serif';
-  c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('★   VILLAGE SQUARE   ★', 830, 90);
+  c.fillStyle = '#fff4dc'; c.font = '900 128px "Avenir Next Condensed", "Arial Narrow", Arial, sans-serif';
+  c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('Beansica', 830, 90);
   const t = new THREE.CanvasTexture(el); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
 }

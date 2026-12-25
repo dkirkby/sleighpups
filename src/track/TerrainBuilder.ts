@@ -37,7 +37,7 @@ export function buildTerrain(track: Track, q: Quality) {
     // Every row takes the same number of columns in order from left to right, so the dense bands around the
     // side routes can swing in to meet the piste without tearing or folding the sheet.
     let m = 0; for (const u of cols) xs[m++] = cx + u;
-    for (const side of track.sides) { const q = side.strip(z, cx); for (const [f, u] of BAND) xs[m++] = q.x + (f * q.half + u) / q.cos; }
+    for (const side of track.sides) { const q = side.strip(z, cx); for (const [f, u] of BAND) { const e = Math.sign(u), back = Math.abs(u) > 0.1 ? q.back[e > 0 ? 1 : 0] : 0; xs[m++] = q.x + (f * q.half + u + e * (back - (Math.abs(u) < 0.5 ? 0.35 * Math.min(1, back) : 0))) / q.cos; } }
     xs.sort(); for (let c = 1; c < nc; c++) xs[c] = Math.max(xs[c], xs[c - 1] + 0.05);
     while (ai < arches.length - 1 && arches[ai].s < s - 24) ai++;
     for (let c = 0; c < nc; c++) {

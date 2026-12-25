@@ -1,5 +1,5 @@
 /**
- * Every sound is synthesised except the owls, which are real. Each comes from its own spot in the world and is
+ * Every sound is synthesised except the owls and the dogs' yelps, which are real. Each comes from its own spot in the world and is
  * heard from the camera, in stereo meant for headphones (see Space.ts). Call `unlock` from a user gesture.
  */
 import * as THREE from 'three';
@@ -8,6 +8,7 @@ import { Bus, Mixer } from './Mixer';
 import { Place, Space } from './Space';
 import callUrl from '../assets/owls/great-horned-owl-call.mp3';
 import duetUrl from '../assets/owls/great-horned-owl-duet.mp3';
+import yelpsUrl from '../assets/dogs/yelps.mp3';
 
 export type OwlCall = 'call' | 'duet';
 
@@ -30,8 +31,10 @@ export function strike(rate: number, f: number, hard: boolean) {
 }
 /** Pitch of each dog's bark: Bear, Daisy, LuLu. */
 const VOICE = [0.88, 1.05, 1.28];
-/** Loudness of a yelp at the hardest knock. Gentler ones fall off a little faster than the force does, as the mixer evens out some of the difference. */
-const YELP = 0.5;
+/** Loudness of a yelp at the hardest knock. Gentler ones fall off with the force. */
+const YELP = 1.1;
+/** The recorded yelps lie end to end in one file, one every `every` seconds, from the softest whimper to the fullest cry. */
+const CRIES = { count: 14, every: 0.8 };
 
 export class AudioEngine {
   private ctx?: AudioContext;
@@ -42,6 +45,7 @@ export class AudioEngine {
   private straps: Place[] = []; private body!: Place; private dogs: Place[] = [];
   private brass: [AudioBuffer, AudioBuffer][] = []; private ringing = 0;
   private owls: Partial<Record<OwlCall, AudioBuffer>> = {};
+  private cries?: AudioBuffer; private lately: number[] = [];
   /** Where things are on the sled, in the world. Keep these up to date and their sounds follow. */
   readonly at = { sled: new THREE.Vector3(), flanks: [0, 1].map(() => new THREE.Vector3()), dogs: [0, 1, 2].map(() => new THREE.Vector3()), straps: Array.from({ length: STRAPS }, () => new THREE.Vector3()) };
   /** Never remembered: every visit starts with sound. */
@@ -70,9 +74,8 @@ export class AudioEngine {
     const { space, at } = this, { bus } = mix; this.body = space.place(bus.jolts, at.sled); this.dogs = at.dogs.map((d) => space.place(bus.life, d)); this.straps = at.straps.map((s) => space.place(bus.life, s, undefined, 0.35));
     this.carve = at.flanks.map((r, i) => { const b = this.bed('bandpass', 2400, 0.7, 0.4 + i * 1.3); b.g.connect(space.place(bus.bed, r, undefined, 0.12).in); return b; });
     this.brass = BRASS.map((f) => [false, true].map((hard) => { const d = strike(c.sampleRate, f, hard), b = c.createBuffer(1, d.length, c.sampleRate); b.copyToChannel(d, 0); return b; }) as [AudioBuffer, AudioBuffer]);
-    for (const [k, url] of [['call', callUrl], ['duet', duetUrl]] as const) {
-      fetch(url).then((r) => { if (!r.ok) throw new Error(`${r.status}`); return r.arrayBuffer(); }).then((b) => c.decodeAudioData(b)).then((b) => { this.owls[k] = b; }).catch((e) => console.warn(`Owl recording "${k}" did not load`, e));
-    }
+    const load = (url: string, done: (b: AudioBuffer) => void) => fetch(url).then((r) => { if (!r.ok) throw new Error(`${r.status}`); return r.arrayBuffer(); }).then((b) => c.decodeAudioData(b)).then(done).catch((e) => console.warn(`Recording ${url} did not load`, e));
+    void load(callUrl, (b) => { this.owls.call = b; }); void load(duetUrl, (b) => { this.owls.duet = b; }); void load(yelpsUrl, (b) => { this.cries = b; });
     document.addEventListener('visibilitychange', () => { if (document.hidden) void c.suspend(); else if (!this.held) void c.resume(); });
   }
   private bed(type: BiquadFilterType, freq: number, q: number, from: number) {
@@ -157,6 +160,12 @@ export class AudioEngine {
   }
   gate(at: THREE.Vector3) { if (this.ctx) this.tone(this.spot('life', at, 1), 1568, this.ctx.currentTime, 0.05, 0.18, 'triangle'); }
   cane(at: THREE.Vector3) { if (!this.ctx) return; const t = this.ctx.currentTime, to = this.spot('jolts', at, 1); this.tone(to, 420, t, 0.2, 0.09, 'square'); this.tone(to, 690, t + 0.02, 0.12, 0.12, 'triangle'); }
+  /** A lighted hoop is hit: a hollow knock of wood, then its strings of bulbs rattling as it rocks. */
+  hoop(at: THREE.Vector3, hard: number) {
+    if (!this.ctx) return; const t = this.ctx.currentTime, to = this.spot('jolts', at, 1.5), k = 0.45 + 0.55 * hard;
+    this.tone(to, 196, t, 0.34 * k, 0.16, 'triangle'); this.tone(to, 311, t, 0.2 * k, 0.1, 'triangle'); this.hit(to, t, 'bandpass', 1250, 0.45 * k, 0.045, 2);
+    for (let i = 0; i < 9 + 12 * hard; i++) { const d = 0.03 + Math.random() ** 1.5 * 0.7; this.tone(to, 2600 + Math.random() * 2900, t + d, 0.035 * k * (1 - d) * (0.4 + Math.random()), 0.05); }
+  }
   /** The sled takes a knock: from below, or on one `side`. */
   thud(k: number, side = 0) {
     if (!this.ctx) return;
@@ -205,21 +214,18 @@ export class AudioEngine {
     out.connect(this.dogs[seat].in); o.start(t); o.stop(t + 0.22); n.start(t, Math.random()); n.stop(t + 0.22);
   }
   /**
-   * A yelp from a dog of twenty kilos or so: a cry that leaps up and falls away, sung from the chest and shaped by a
-   * long muzzle. `force` (0 to 1) is how hard the knock was, and makes it louder, higher and longer.
+   * A yelp from the dog in `seat`: a real one, cut from recordings of two dogs (credits: src/assets/dogs/CREDITS.md).
+   * `force` (0 to 1) is how hard the knock was. It picks how desperate a cry, and makes it louder. `dog` says whose
+   * voice: the smaller the dog, the quicker and higher it plays.
    */
   yelp(seat: number, dog: number, force: number, delay = 0) {
-    if (!this.ctx) return;
-    const c = this.ctx, t = c.currentTime + delay, out = c.createGain(), voice = VOICE[dog] ** 0.7, top = 560 * voice * (0.84 + 0.36 * force) * (0.96 + Math.random() * 0.08), peak = YELP * force ** 1.4, len = 0.11 + 0.17 * force, end = t + len + 0.09;
-    out.gain.setValueAtTime(0.0001, t); out.gain.linearRampToValueAtTime(peak, t + 0.018); out.gain.setValueAtTime(peak, t + len * 0.45); out.gain.exponentialRampToValueAtTime(0.0002, end);
-    const sweep = (f: AudioParam, k: number) => { f.setValueAtTime(top * 0.6 * k, t); f.exponentialRampToValueAtTime(top * k, t + len * 0.32); f.exponentialRampToValueAtTime(top * 0.88 * k, t + len * 0.6); f.exponentialRampToValueAtTime(top * 0.5 * k, end); };
-    // The note itself, warm and round...
-    const hum = c.createOscillator(), hg = c.createGain(); hum.type = 'triangle'; sweep(hum.frequency, 1); hg.gain.value = 0.7; hum.connect(hg).connect(out);
-    // ...and the throat: a rougher copy with some breath in it, ringing in the mouth.
-    const rasp = c.createOscillator(), n = c.createBufferSource(), ng = c.createGain(); rasp.type = 'sawtooth'; sweep(rasp.frequency, 1); n.buffer = this.noise; ng.gain.value = 0.18 + 0.15 * force; n.connect(ng);
-    for (const [f, q, k] of [[640, 2.5, 0.55], [1180, 4, 0.5 + 0.3 * force], [2300, 5, 0.12 + 0.12 * force]]) { const b = c.createBiquadFilter(), g = c.createGain(); b.type = 'bandpass'; b.Q.value = q; b.frequency.value = f * voice; g.gain.value = k; rasp.connect(b); ng.connect(b); b.connect(g).connect(out); }
-    for (const o of [hum, rasp]) { o.start(t); o.stop(end + 0.01); } n.start(t, Math.random()); n.stop(end + 0.01);
-    out.connect(this.dogs[seat].in);
+    if (!this.ctx || !this.cries) return;
+    const c = this.ctx, t = c.currentTime + delay, s = c.createBufferSource(), g = c.createGain(), { count, every } = CRIES;
+    // One of the few nearest in force, but never one heard just now.
+    const want = Math.min(1, force * 1.15) * (count - 1), near = Array.from({ length: count }, (_, i) => i).filter((i) => !this.lately.includes(i)).sort((a, b) => Math.abs(a - want) - Math.abs(b - want)), i = near[Math.floor(Math.random() * 4)];
+    this.lately.push(i); if (this.lately.length > 5) this.lately.shift();
+    s.buffer = this.cries; s.playbackRate.value = VOICE[dog] ** 0.4 * (0.96 + Math.random() * 0.07); g.gain.value = YELP * force ** 1.15;
+    s.connect(g).connect(this.dogs[seat].in); s.start(t, i * every, every - 0.1); s.onended = () => g.disconnect();
   }
   wobble() { if (!this.ctx) return; const t = this.ctx.currentTime; for (let i = 0; i < 5; i++) this.tone(this.body.in, 620 - i * 70 + (i % 2) * 120, t + i * 0.11, 0.1, 0.12, 'triangle'); }
   /** The village tree rings out. */

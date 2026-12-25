@@ -17,7 +17,7 @@ export type SledEvent =
   | { type: 'snowman'; index: number; speed: number; bite: number; side: number; jolt: number }
   /** Passed close enough to catch an arm. */
   | { type: 'brush'; index: number; side: number }
-  /** Ran into a tree or boulder on a side route. */
+  /** Ran into a tree or boulder on a side route, or a leg of a lighted hoop. */
   | { type: 'knock'; what: Obstacle; side: number; impact: number; jolt: number }
   /** Crossed onto a side route, or back to the piste. */
   | { type: 'line'; line: Line }
@@ -29,6 +29,8 @@ export type SledEvent =
 export interface Snowman { s: number; lat: number; turn: number; down: boolean; brushed?: boolean; line?: Line }
 /** Half the sled's width, and how far its prow and tail reach. */
 const BEAM = 0.56, PROW = 1.8, TAIL = 1.75;
+/** Height of the pups' heads above the runners. They duck. */
+const SEATED = 1.25;
 export interface SledInput { steer: number; boost: boolean }
 
 /** Deterministic toboggan solver in the frame of the line it is on, stepped at a fixed rate. */
@@ -93,7 +95,7 @@ export class SledPhysics {
   }
 
   reset() {
-    this.line = this.track; this.detour = undefined; this.followed = 0; for (const l of this.track.sides) for (const o of l.obstacles) o.hit = false;
+    this.line = this.track; this.detour = undefined; this.followed = 0; for (const l of [this.track, ...this.track.sides]) for (const o of l.obstacles) o.hit = false;
     this.s = 0; this.lat = 0; this.v = 0; this.latV = 0;
     this.y = this.prevH = this.track.surface(0, 0); this.vy = 0;
     this.latAcc = this.vertAcc = this.fwdAcc = 0;
@@ -275,21 +277,23 @@ export class SledPhysics {
   }
 
   private last = 0;
-  /** Trees and boulders: a hard knock, then the sled is shouldered round them. */
+  /** Trees, boulders and the legs of hoops: a hard knock, then the sled is shouldered round them. */
   private bump(dt: number) {
     const was = this.last; this.last = this.s;
     for (const what of this.line.obstacles) {
-      const fwd = what.s - this.s, right = what.lat - this.lat; if (fwd > PROW + what.r || fwd < -TAIL - what.r) continue;
+      const fwd = what.s - this.s; if (fwd > PROW + what.r || fwd < -TAIL - what.r) continue;
+      const { hoop } = what, up = this.y - this.line.surface(this.s, this.lat), at = hoop ? what.lat - hoop.leg * (CHALLENGE.hoop.r - hoopReach(up)) : what.lat, right = at - this.lat;
       const gap = Math.max(0, fwd - PROW, -TAIL - fwd), need = BEAM + Math.sqrt(Math.max(0, what.r * what.r - gap * gap)), side = Math.sign(right) || 1;
-      if (Math.abs(right) >= need || this.y - this.line.surface(this.s, this.lat) > (what.kind === 'pine' ? 5 : what.r * 1.3)) continue;
+      if (Math.abs(right) >= need || up > (hoop ? CHALLENGE.hoop.leg + CHALLENGE.hoop.r * 0.8 : what.kind === 'pine' ? 5 : what.r * 1.3)) continue;
       const square = clamp((need - Math.abs(right)) / need, 0, 1);
       if (!what.hit) {
         what.hit = true; const impact = this.v * (0.35 + 0.65 * square), before = this.v, across = this.latV;
-        this.stability -= CHALLENGE.treeCost * (0.5 + 0.5 * square); this.v = Math.max(4, this.v * (0.82 - 0.4 * square)); this.latV = -side * (2 + 2 * square); this.roll.v += side * 2.4;
+        // A hoop is light and springy: it rocks back and lets the sled by, where a tree all but stops it.
+        this.stability -= (hoop ? CHALLENGE.hoopCost * clamp(this.v / 15, 0, 1) : CHALLENGE.treeCost) * (0.5 + 0.5 * square); this.v = Math.max(hoop ? Math.min(this.v, 9) : 4, this.v * (hoop ? 0.95 - 0.17 * square : 0.82 - 0.4 * square)); this.latV = -side * (hoop ? 1.1 + 1.9 * square : 2 + 2 * square); this.roll.v += side * (hoop ? 1.6 : 2.4);
         this.events.push({ type: 'knock', what, side, impact, jolt: Math.hypot(before - this.v, across - this.latV) });
       }
-      this.lat = what.lat - side * Math.min(need, Math.abs(right) + 9 * dt);
-      if (Math.abs(what.lat - this.lat) < need - 0.02 && was < this.s && this.s - was < 1) this.s = was; // held until it is past the corner
+      this.lat = at - side * Math.min(need, Math.abs(right) + 9 * dt);
+      if (!hoop && Math.abs(what.lat - this.lat) < need - 0.02 && was < this.s && this.s - was < 1) this.s = was; // held until it is past the corner
     }
     this.last = this.s;
   }
@@ -342,6 +346,13 @@ export class SledPhysics {
       const hit = Math.abs(this.lat - arches[index].lat) < CHALLENGE.archHit;
       if (hit) { this.lights++; this.boost = Math.min(100, this.boost + PHYS.boostPerArch); }
       this.events.push({ type: 'arch', index, hit });
+      // Flying too high to fit under the top of the hoop, yet not high enough to clear it.
+      const { r, leg, thick } = CHALLENGE.hoop, d = Math.abs(this.lat - arches[index].lat), up = this.y - this.track.surface(this.s, this.lat);
+      if (d < r * 0.8 && !this.track.obstacles.some((o) => o.hoop?.arch === index && o.hit)) {
+        const top = leg + Math.sqrt(r * r - d * d); if (up > top + thick || up + SEATED < top - thick) continue;
+        const before = this.v, rising = this.vy; this.v *= 0.93; this.vy = Math.min(this.vy, -1.5); this.stability -= CHALLENGE.hoopCost * 0.6; this.pitch.v -= 1.5;
+        this.events.push({ type: 'knock', what: { s: arches[index].s, lat: arches[index].lat, r: thick, kind: 'hoop', hit: true, hoop: { arch: index, leg: 0 } }, side: 0, impact: before * 0.4, jolt: Math.hypot(before - this.v, rising - this.vy) });
+      }
     }
     while (this.nextGate < gates.length && this.s >= gates[this.nextGate].s) {
       const index = this.nextGate++, g = gates[index];
@@ -356,6 +367,9 @@ export class SledPhysics {
     if (this.s >= TRACK.length) { this.finished = true; this.boostT = 0; this.events.push({ type: 'finish' }); }
   }
 }
+
+/** How far a hoop's legs stand from its middle, `h` metres off the snow. */
+function hoopReach(h: number) { const { r, leg } = CHALLENGE.hoop; return h > leg ? Math.sqrt(Math.max(0, r * r - (h - leg) ** 2)) : r; }
 
 /** How wide a snowman is to a sled `h` metres off the snow: less as it climbs, nothing once it clears the head. */
 export function snowmanReach(h: number) {

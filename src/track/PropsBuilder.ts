@@ -6,8 +6,9 @@ import type { Quality } from '../quality';
 import { mulberry32, noise2, smoothstep } from '../utils';
 import { auroraGLSL, auroraUniforms } from './Aurora';
 import { between, fuse, Instancer, xform } from './instancing';
+import { hang } from './Carvings';
 import { rockGeometry, rockMaterial } from './Rocks';
-import type { SideRoute } from './SideRoute';
+import { NOOK, type SideRoute } from './SideRoute';
 import type { Line } from './Line';
 import { PINE_FAR, PINE_HI, PINE_LO, pineGeometry, pineMaterial } from './Pines';
 import { Scatter, type View } from './Scatter';
@@ -90,7 +91,9 @@ export class Props {
   /** Broken rock: boulders on the bed, slabs in the walls, and rubble and lonely pines along the tops. */
   private buildCrags(r: SideRoute, scene: THREE.Object3D, q: Quality) {
     const rnd = mulberry32(733), seeds = [1, 2, 3, 4], rocks = new Scatter([7, 3, 1].map((n) => seeds.map((i) => rockGeometry(i, n))), rockMaterial(), { receive: true, distant: 170 }), tint = new THREE.Color();
+    hang(r, scene);
     const lay = (s: number, lat: number, k: number, sink: number, tall = 1) => {
+      if (r.nooks.some((n) => n.side === Math.sign(lat) && Math.abs(lat) > r.halfWidth(s) && Math.abs(lat) < r.halfWidth(s) + 9 && s > n.s - NOOK.long / 2 - 5 - k && s < n.s + NOOK.long / 2 + k)) return; // nothing stands in front of the carvings
       const w = r.toWorld(s, lat, 0), t = this.track.terrain(w.x, w.z); if (Math.abs(t.lat) < 14 || r.clearing(t.s, t.lat)) return;
       const b = 0.75 + rnd() * 0.5; tint.setRGB(b, b, b); rocks.add(Math.floor(rnd() * 4), xform(w.x, t.y - k * sink, w.z, rnd() * 6.28, k * (0.85 + rnd() * 0.4), k * tall, k * (0.85 + rnd() * 0.4), 0, 0), tint);
     };

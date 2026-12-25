@@ -12,7 +12,7 @@ export function humanRun(track: Track, seed: number) {
   const gauss = () => Math.sqrt(-2 * Math.log(rnd() + 1e-9)) * Math.cos(6.283 * rnd());
   const targets = [...track.arches, ...track.gates].map((t) => ({ s: t.s, lat: t.lat, err: gauss() * 0.75 })).sort((a, b) => a.s - b.s);
   const lag = Math.round(0.23 / PHYS.dt), past: { lat: number; latV: number }[] = [];
-  const out = { lights: 0, gates: 0, canes: 0, walls: 0, crooked: 0, wobbles: 0, snowmen: 0, clipped: 0, brushed: 0, lost: 0, time: 0, strayed: 0 };
+  const out = { lights: 0, gates: 0, canes: 0, walls: 0, hoops: 0, crooked: 0, wobbles: 0, snowmen: 0, clipped: 0, brushed: 0, lost: 0, time: 0, strayed: 0 };
   let steer = 0, hold = 0;
   p.launch();
   while (!p.finished && p.time < 400) {
@@ -34,6 +34,7 @@ export function humanRun(track: Track, seed: number) {
       if (e.type === 'snowman') { out.snowmen++; if (e.bite < 0.8) out.clipped++; }
       if (e.type === 'brush') out.brushed++;
       if (e.type === 'wall') out.walls++;
+      if (e.type === 'knock' && e.what.hoop) out.hoops++;
       if (e.type === 'land' && e.crooked) out.crooked++;
       if (e.type === 'wobble') out.wobbles++;
     }

@@ -34,12 +34,12 @@ Every push to `main` is tested, built and published to GitHub Pages by `.github/
 
 Restarting puts the sled back at the top, where it waits until you start the ride. The game also pauses itself if you switch to another tab.
 
-Light arches charge the boost and light up the count (45 in all). Slalom gates add a little more.
+Light arches charge the boost and light up the count (45 in all). Slalom gates add a little more. The arches are solid: run into a leg and the sled is jolted aside, the arch rocks, and you lose some speed and stability. You keep the light if you still make it through.
 Whipping from side to side, hitting the fence or landing sideways costs stability. Run out and the sled wobbles and slows, but it always recovers.
 
 About 40 snowmen crowd the racing line, in new places every ride, and some stand right on it. A square hit bursts one into lumps and costs about a fifth of your speed plus some stability. A glancing blow costs less, cracks it into a few big pieces that fly off sideways, and shoves the sled the other way. A near miss may take an arm off. You can also jump clean over them.
 
-The pups yelp when the sled hits something, be it a snowman, tree, fence or gate post. A light clip gets a small squeak from one of them; a hard crash sets off all three.
+The pups yelp when the sled hits something, be it a snowman, tree, fence, light arch or gate post. A light clip gets a small squeak from one of them; a hard crash sets off all three.
 
 The snow is uneven: ruts, ice, drifts and small bumps nudge the sled about, so it needs steering even on the straights.
 
@@ -56,6 +56,8 @@ Add `?s=300` or `?s=670` to the address to start just above one.
 
 Six giant walkers patrol the valley sides, taller than the pines, planting one great foot at a time. They keep well away from the piste, but you may hear their feet come down.
 
+Whoever rode the gullies long ago left pictures on the walls: twelve panels of rock art showing poodles and doodles at their daily business, from dinner and bath day to singing at the moon.
+
 Pine cones lie about under the trees and on the piste. They fly if you hit them and never slow you down.
 
 Stay at the finish for the fireworks: the show runs about 50 seconds and writes each pup's name across the sky, front seat first, then all three together.
@@ -71,6 +73,8 @@ It is best on headphones or earbuds. Everything you hear comes from its own plac
 The 25 sleigh bells are simulated. Each has a loose pellet inside that rings it on impact, so they jingle with speed, bumps and bends, float silently over a jump and crash on landing.
 
 ## Credits
+
+The pups' yelps are cut from two recordings, "Dog talking or howling" (freesound_community) and "Dog crying and yelping" (thumblegray), both via Pixabay. Details are in `src/assets/dogs/CREDITS.md`.
 
 Great horned owl recordings, edited (trimmed, mixed to mono, background noise reduced, level raised):
 
@@ -89,13 +93,14 @@ The copy here is simplified and keeps the same licence, so neither it nor a game
 
 - **Difficulty:** `CHALLENGE` in `src/config.ts` (arch and gate widths, weaving, penalties, how many snowmen and how close), plus `stabilityRegen` and `boostPerArch` in `PHYS`. `tests/difficulty.test.ts` prints how a simulated casual player does.
 - **Hidden routes:** `SIDE_ROUTES` in `src/config.ts` sets where they leave and rejoin, how far out they swing and where the gullies narrow. `src/track/SideRoute.ts` shapes the ground and lays the old tracks that lead in (`LEAD`, `lead` and `gap`), `src/track/Rocks.ts` the rock.
+- **Rock art:** each scene is a few lines of drawing in `src/track/petroglyphs.ts`; `NOOK` in `src/track/SideRoute.ts` sets how big the panels are and how far they turn to face you, and `src/track/Carvings.ts` makes the stone.
 - **Following the tracks:** `rutPull` in `src/config.ts` is how firmly they hold the sled; `follow` in `src/physics/SledPhysics.ts` decides what counts as following them.
 - **Village and tree:** `src/track/Village.ts` lays out the houses, church, stalls and lamps, `src/track/villageTextures.ts` paints the walls and windows, and `src/track/ChristmasTree.ts` dresses the tree.
 - **Fireworks:** `src/fx/Fireworks.ts`. `script` is the running order, `kinds` the shells and `INK` the colour of each name.
 - **Pine cones:** `src/entities/PineCones.ts`.
 - **Walkers:** `BEATS` in `src/entities/walkerGait.ts` says where each one walks and `GRAND` how big they are; `src/entities/Walkers.ts` draws them. A test keeps them at least 25 m from the piste and the hidden routes, with their feet planted.
 - **Falling snow:** `snow` in `src/quality.ts` is how many flakes; the wind and gusts are in `Snowfall` in `src/fx/Particles.ts`.
-- **Yelps:** every knock carries a `jolt`, the sudden change of speed it caused. `worstJolt` in `src/config.ts` is the one that gets the loudest yelp; the voice is `yelp` in `src/fx/AudioEngine.ts`.
+- **Yelps:** every knock carries a `jolt`, the sudden change of speed it caused. `worstJolt` in `src/config.ts` is the one that gets the loudest yelp; the recordings are played by `yelp` in `src/fx/AudioEngine.ts`, the softest whimpers for light knocks and the fullest cries for hard ones.
 - **Snow surface:** `bumps` and `bumpKick` in `CHALLENGE` set the size of the small bumps and how hard they push; the look is `snowMaterial` in `src/track/TerrainBuilder.ts`.
 - **Scarves and light strings:** `CLOTH` in `src/config.ts`; scarf colours are in the `DOGS` table.
 - **Sleigh bells:** `BELLS` in `src/physics/Bells.ts` says where they hang, how big they are and which note each has; `buzz` and `wind` in the same file set how lively they are. Their loudness is in `ring` and their voice in `strike`, both in `src/fx/AudioEngine.ts`.

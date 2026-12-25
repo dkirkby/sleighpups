@@ -31,6 +31,8 @@ export const CHALLENGE = {
   weave: 5.1,          // how far the line swings side to side, metres
   weavePeriod: 31,     // smaller swings back sooner
   archHit: 1.65,       // how far off centre still counts
+  hoop: { r: 1.76, leg: 1.15, thick: 0.16 }, // half the width of a lighted hoop, the height where it starts to curve in, and how thick its legs are
+  hoopCost: 11,        // stability lost to running into one
   gateGap: 2.95,        // candy cane spacing
   whipCost: 11,        // stability lost to thrashing the lean
   wallCost: 7.8,

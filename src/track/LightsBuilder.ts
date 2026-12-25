@@ -1,11 +1,12 @@
 import * as THREE from 'three';
-import { COLORS, TRACK } from '../config';
-import { damp, mulberry32, noise2, smoothstep } from '../utils';
+import { CHALLENGE, COLORS, TRACK } from '../config';
+import { damp, mulberry32, noise2, smoothstep, Spring } from '../utils';
 import { between, Instancer, merge, xform } from './instancing';
 import type { Track } from './TrackSpline';
 
-export const ARCH_R = 1.76;
-const LEG = 1.15;
+const ARCH_R = CHALLENGE.hoop.r, LEG = CHALLENGE.hoop.leg;
+/** A hoop still rocking from a blow: leaning downhill, leaning over sideways, and twisting. */
+interface Rock { fore: Spring; over: Spring; twist: Spring; t: number }
 
 /** Emissive fairy-light bulb material. Per-instance colour carries both hue and brightness. */
 export function bulbMaterial() { return new THREE.MeshBasicMaterial({ color: 0xffffff }); }
@@ -14,6 +15,9 @@ export const darkWood = () => new THREE.MeshStandardMaterial({ color: 0x5f4028, 
 
 export class Lights {
   private arch: { mesh: THREE.InstancedMesh; slot: number }[][] = [];
+  /** The wooden frame of each hoop, how it stands, and how each of its bulbs does. */
+  private frames: { mesh: THREE.InstancedMesh; slot: number }[] = []; private stand: THREE.Matrix4[] = []; private bulbAt: THREE.Matrix4[][] = [];
+  private rocking = new Map<number, Rock>();
   private level: Float32Array;
   private want: Float32Array;
   private dim: Float32Array;
@@ -52,7 +56,7 @@ export class Lights {
     track.arches.forEach((a, k) => {
       const w = track.toWorld(a.s, a.lat, track.surface(a.s, a.lat) - track.rampHeight(a.s, a.lat));
       base.copy(xform(w.x, w.y, w.z, -track.heading(a.s)));
-      frame.add(a.s, base);
+      frame.add(a.s, base); this.stand.push(base.clone()); this.bulbAt.push([]); const back = base.clone().invert();
       for (let i = 0; i < N; i++) {
         curve.getPointAt(0.06 + (0.88 * i) / (N - 1), p);
         const wrap = i * 1.25;
@@ -60,11 +64,11 @@ export class Lights {
         const nx = p.y > LEG ? p.x / len : Math.sign(p.x), ny = p.y > LEG ? (p.y - LEG) / len : 0;
         p.x += nx * Math.cos(wrap) * 0.14; p.y += ny * Math.cos(wrap) * 0.14; p.z += Math.sin(wrap) * 0.14;
         p.applyMatrix4(base);
-        bulbs.add(a.s, xform(p.x, p.y, p.z), new THREE.Color(1, 1, 1));
+        const at = xform(p.x, p.y, p.z); bulbs.add(a.s, at, new THREE.Color(1, 1, 1)); this.bulbAt[k].push(back.clone().multiply(at));
         owner.push(k);
       }
     });
-    frame.build(scene);
+    this.frames = frame.build(scene).where;
     const { where } = bulbs.build(scene);
     this.arch = track.arches.map(() => []);
     where.forEach((w, i) => this.arch[owner[i]].push(w));
@@ -74,7 +78,7 @@ export class Lights {
   private paint(k: number) {
     const l = this.level[k] * this.dim[k];
     this.arch[k].forEach(({ mesh, slot }, i) => {
-      const tw = 0.75 + 0.25 * Math.sin(i * 2.4);
+      const loose = this.rocking.get(k), tw = (0.75 + 0.25 * Math.sin(i * 2.4)) * (loose ? 1 - 0.8 * Math.max(0, 1 - loose.t) * (Math.sin(loose.t * 47 + i * 5.1) > 0.1 ? 1 : 0) : 1); // the wiring flickers after a blow
       this.c.setRGB(2.5 * l * tw, 1.42 * l * tw, 0.52 * l * tw);
       mesh.setColorAt(slot, this.c);
       mesh.instanceColor!.needsUpdate = true;
@@ -135,12 +139,30 @@ export class Lights {
     scene.add(new THREE.LineSegments(wg, new THREE.LineBasicMaterial({ color: 0x1d2a22 })));
   }
 
-  reset() { this.want.fill(1); this.flash = 0; }
+  reset() { this.want.fill(1); this.flash = 0; for (const [k, r] of this.rocking) { r.fore.reset(); r.over.reset(); r.twist.reset(); this.pose(k, r); } this.rocking.clear(); }
+  /** Something ran into one `leg` of hoop `k`, shoving it to the `side`. `hard` runs from 0 to 1. */
+  strike(k: number, leg: number, side: number, hard: number) {
+    let r = this.rocking.get(k); if (!r) this.rocking.set(k, r = { fore: new Spring(95, 0.13), over: new Spring(120, 0.13), twist: new Spring(150, 0.12), t: 0 });
+    const v = 0.9 + 2.3 * hard; r.t = 0; r.fore.v -= v; r.over.v -= side * v * 0.7; r.twist.v += leg * v * 1.3;
+  }
+  private turn = new THREE.Matrix4(); private lean = new THREE.Euler();
+  private pose(k: number, r: Rock) {
+    this.turn.makeRotationFromEuler(this.lean.set(r.fore.x, r.twist.x, r.over.x, 'YXZ')).premultiply(this.stand[k]); const { mesh, slot } = this.frames[k], m = new THREE.Matrix4();
+    mesh.setMatrixAt(slot, this.turn); mesh.instanceMatrix.needsUpdate = true;
+    this.arch[k].forEach((b, i) => { b.mesh.setMatrixAt(b.slot, m.multiplyMatrices(this.turn, this.bulbAt[k][i])); b.mesh.instanceMatrix.needsUpdate = true; });
+  }
+  private rock(dt: number) {
+    for (const [k, r] of this.rocking) {
+      r.t += dt; const n = Math.max(1, Math.ceil(dt * 120)); for (let i = 0; i < n; i++) { r.fore.step(0, dt / n); r.over.step(0, dt / n); r.twist.step(0, dt / n); }
+      if (r.t > 5) { r.fore.reset(); r.over.reset(); r.twist.reset(); this.rocking.delete(k); }
+      this.pose(k, r); this.paint(k);
+    }
+  }
   collect(k: number) { this.want[k] = 2.1; this.level[k] = 4.5; this.flash = 1; }
 
   update(s: number, dt: number) {
     const { arches } = this.track;
-    this.flash = Math.max(0, this.flash - dt * 2);
+    this.flash = Math.max(0, this.flash - dt * 2); this.rock(dt);
     let next = arches.findIndex((a) => a.s > s - 5);
     if (next < 0) next = arches.length - 1;
     this.lamps.forEach((l, i) => {

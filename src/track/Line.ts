@@ -4,8 +4,8 @@ import { clamp, hash2, noise2, smoothstep } from '../utils';
 export interface Arch { s: number; lat: number }
 export interface Gate { s: number; lat: number; gap: number }
 export interface Centre { x: number; y: number; z: number; heading: number; curv: number; slope: number }
-/** Something solid standing in the way: a tree trunk or a boulder. */
-export interface Obstacle { s: number; lat: number; r: number; kind: 'pine' | 'rock'; hit: boolean }
+/** Something solid standing in the way: a tree trunk, a boulder, or one leg of a lighted hoop. */
+export interface Obstacle { s: number; lat: number; r: number; kind: 'pine' | 'rock' | 'hoop'; hit: boolean; /** Which hoop, and which of its legs, +1 right, or 0 for its top. */ hoop?: { arch: number; leg: number } }
 
 /**
  * A way down the mountain, tabulated every metre of its own length. The groomed piste and the hidden
