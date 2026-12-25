@@ -25,7 +25,7 @@ Every push to `main` is tested, built and published to GitHub Pages by `.github/
 
 | Action | Keyboard | Touch |
 | --- | --- | --- |
-| Lean | `A` `D` or `←` `→` | Hold the left or right side of the screen |
+| Lean | `A` `D` or `←` `→` | Drag left or right anywhere: the further you slide, the harder you lean. Or hold the left or right side of the screen |
 | Boost (when charged) | `Space` | WOOF! button |
 | Pause / resume | `P` or `Esc` | Pause button |
 | Restart | `R` | Pause, then Restart; or Ride again, at the finish |
@@ -94,6 +94,7 @@ The copy here is simplified and keeps the same licence, so neither it nor a game
 - **Difficulty:** `CHALLENGE` in `src/config.ts` (arch and gate widths, weaving, penalties, how many snowmen and how close), plus `stabilityRegen` and `boostPerArch` in `PHYS`. `tests/difficulty.test.ts` prints how a simulated casual player does.
 - **Hidden routes:** `SIDE_ROUTES` in `src/config.ts` sets where they leave and rejoin, how far out they swing and where the gullies narrow. `src/track/SideRoute.ts` shapes the ground and lays the old tracks that lead in (`LEAD`, `lead` and `gap`), `src/track/Rocks.ts` the rock.
 - **Rock art:** each scene is a few lines of drawing in `src/track/petroglyphs.ts`; `NOOK` in `src/track/SideRoute.ts` sets how big the panels are and how far they turn to face you, and `src/track/Carvings.ts` makes the stone.
+- **Touch steering:** `THUMB` in `src/ui/Thumbs.ts`. `reach` is how far you slide for a full lean (smaller is twitchier), and `pause` is how long a still thumb waits before it counts as holding.
 - **Following the tracks:** `rutPull` in `src/config.ts` is how firmly they hold the sled; `follow` in `src/physics/SledPhysics.ts` decides what counts as following them.
 - **Village and tree:** `src/track/Village.ts` lays out the houses, church, stalls and lamps, `src/track/villageTextures.ts` paints the walls and windows, and `src/track/ChristmasTree.ts` dresses the tree.
 - **Fireworks:** `src/fx/Fireworks.ts`. `script` is the running order, `kinds` the shells and `INK` the colour of each name.

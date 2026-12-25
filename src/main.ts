@@ -30,6 +30,7 @@ import { Track } from './track/TrackSpline';
 import { Village } from './track/Village';
 import { HUD } from './ui/HUD';
 import { Loading, Stage } from './ui/Loading';
+import { Thumbs } from './ui/Thumbs';
 import { clamp, damp, lerp, smoothstep } from './utils';
 
 /** `ready` is parked at the top, waiting for the player to set off. */
@@ -65,7 +66,7 @@ class Game {
   private hud!: HUD;
   state: State = 'title';
   private keys = new Set<string>();
-  private touches = new Map<number, number>();
+  private thumbs = new Thumbs();
   private wantBoost = false;
   private coat = 0; private acc = 0; private last = 0; private t = 0;
   private shake = 0; private bark = 0; private lowCam = false; private camReady = false;
@@ -187,10 +188,10 @@ class Game {
       if (k === 'KeyC') this.lowCam = !this.lowCam;
     });
     addEventListener('keyup', (e) => this.keys.delete(e.code));
-    addEventListener('blur', () => { this.keys.clear(); this.touches.clear(); });
-    canvas.addEventListener('pointerdown', (e) => { this.audio.unlock(); this.touches.set(e.pointerId, e.clientX); });
-    addEventListener('pointermove', (e) => { if (this.touches.has(e.pointerId)) this.touches.set(e.pointerId, e.clientX); });
-    for (const t of ['pointerup', 'pointercancel'] as const) addEventListener(t, (e) => { this.touches.delete(e.pointerId); });
+    addEventListener('blur', () => { this.keys.clear(); this.thumbs.clear(); });
+    canvas.addEventListener('pointerdown', (e) => { this.audio.unlock(); this.thumbs.press(e.pointerId, e.clientX, innerWidth, performance.now()); });
+    addEventListener('pointermove', (e) => this.thumbs.move(e.pointerId, e.clientX, performance.now()));
+    for (const t of ['pointerup', 'pointercancel'] as const) addEventListener(t, (e) => { this.thumbs.lift(e.pointerId); });
     addEventListener('contextmenu', (e) => e.preventDefault());
     document.getElementById('boostbtn')!.addEventListener('pointerdown', (e) => { e.preventDefault(); this.audio.unlock(); this.pressBoost(); });
   }
@@ -206,8 +207,7 @@ class Game {
     let steer = 0;
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) steer -= 1;
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) steer += 1;
-    for (const x of this.touches.values()) steer += x < innerWidth / 2 ? -1 : 1;
-    return { steer: clamp(steer, -1, 1), boost: this.wantBoost };
+    return { steer: clamp(steer + this.thumbs.steer(performance.now()), -1, 1), boost: this.wantBoost };
   }
 
   // ---------------------------------------------------------------- state
@@ -256,7 +256,7 @@ class Game {
   /** Freeze or carry on. Only a ride in progress can be paused. */
   pause(on: boolean) {
     if (on === this.paused || (on && this.state !== 'playing')) return;
-    this.paused = on; this.keys.clear(); this.touches.clear(); this.hud.pause(on); this.audio.hold(on);
+    this.paused = on; this.keys.clear(); this.thumbs.clear(); this.hud.pause(on); this.audio.hold(on);
   }
   jump(s: number, route?: number) { this.state = 'playing'; this.hud.show('playing'); this.sim.placeAt(s, 19, route === undefined ? this.track : this.track.sides[route]); this.snowmen.place(this.sim.snowmen); this.pack.reset(); this.jingle.reset(); this.trail.reset(); this.camReady = false; this.settle(); }
   /** The way down the sled is on now; distances along the run are measured on it. */
