@@ -4,6 +4,8 @@ import { Line } from './Line';
 import type { Track } from './TrackSpline';
 
 const BEFORE = 70, AFTER = 100, WALL = 3.4;
+/** How far above the turning the tracks begin to leave the racing line. */
+export const LEAD = 115;
 
 /**
  * An unmarked way down that slips off the piste through a gap in the fence and comes back to it just above
@@ -13,11 +15,12 @@ export class SideRoute extends Line {
   readonly length: number; readonly name: string; readonly kind: SideSpec['kind']; readonly side: number;
   /** 0 where the route lies on the piste's own snow, 1 where it has a bed of its own. */
   private own: Float64Array; private apart: Float64Array; private along: Float64Array; private zTop: number; private zEnd: number;
+  private leadFrom: number;
   private rollers: { s: number; h: number }[] = [];
 
   constructor(private main: Track, readonly spec: SideSpec, readonly index: number) {
     super(-BEFORE, 0);
-    this.name = spec.name; this.kind = spec.kind; this.side = spec.side; this.seed = 300 + index * 137;
+    this.name = spec.name; this.kind = spec.kind; this.side = spec.side; this.seed = 300 + index * 137; this.leadFrom = clamp(main.idealLat(spec.from - LEAD), -4, 4);
     // Smooth out the piste's own bends, stand off to one side, and add bends of our own.
     const { from, to, side, out, wiggles } = spec, R = 130;
     const far = (m: number) => { let a = 0, w = 0; for (let d = -3 * R; d <= 3 * R; d += 13) { const e = Math.exp((-d * d) / 2 / R / R); a += e * main.centre(m + d).x; w += e; } return a / w + side * out + wiggles.reduce((q, [amp, wl], i) => q + amp * Math.sin((m / wl) * 6.283 + i * 2 + index), 0); };
@@ -74,6 +77,25 @@ export class SideRoute extends Line {
   progress(s: number) { return this.at(this.along, s); }
   /** How far it is, sideways, from the middle of the piste, up to 62 m. */
   fromPiste(s: number) { return this.at(this.apart, s); }
+
+  /**
+   * The only clue to the way in: tracks of sleds that went before. They leave the racing line `LEAD` metres above
+   * the turning, drift to the edge of the piste and go out through the one gap in the fence. This is how far
+   * their middle lies from the middle of the piste, `m` metres past the turning.
+   */
+  lead(m: number) { return lerp(this.leadFrom, this.side * this.fromPiste(Math.max(0, m)), smoothstep(-LEAD, 12, m)); }
+  /** Whether the tracks can be made out at `m`: 0 to 1. */
+  marked(m: number) { return smoothstep(-LEAD, -LEAD + 45, m) * (1 - smoothstep(150, 195, m)); }
+  /** How far a point is to the side of the tracks, given where it is on the piste, and how plain they are there. */
+  tracks(p: { s: number; lat: number }, x: number, z: number): [number, number] {
+    const m = p.s - this.spec.from, plain = this.marked(m); if (!plain || p.lat * this.side < -8 || p.lat * this.side > 75) return [9, 0];
+    return [clamp(m < 20 ? p.lat - this.lead(m) : this.project(x, z).lat, -9, 9), plain];
+  }
+  /** The gap in the fence that the tracks run through. */
+  gap(s: number) { const m = s - this.spec.from; return m > 8 && this.fromPiste(m) < 13.8; }
+
+  /** Whether a point lies in the clearing between the piste and the way in. */
+  clearing(m: number, lat: number) { const a = lat * this.side; return m > this.spec.from - 8 && m < this.spec.from + 165 && a > 0 && a < this.fromPiste(m - this.spec.from) + 5.5; }
 
   /** How high the rock stands on each side, above the bed. */
   private crag(s: number, side: number) {

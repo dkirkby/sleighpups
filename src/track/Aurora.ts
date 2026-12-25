@@ -23,7 +23,8 @@ function noiseTexture() {
   return t;
 }
 
-export const auroraUniforms = () => ({ uT: { value: 0 }, uN: { value: noiseTexture() } });
+/** `uDim` turns the lights down (0 to 1) so that fireworks have a dark sky; `uFlash` is their glow on the clouds. */
+export const auroraUniforms = () => ({ uDim: { value: 0 }, uFlash: { value: new THREE.Color(0, 0, 0) }, uT: { value: 0 }, uN: { value: noiseTexture() } });
 
 /**
  * Northern lights. Real curtains are thin vertical sheets standing on winding lines, so this walks

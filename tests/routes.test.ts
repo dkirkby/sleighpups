@@ -38,10 +38,10 @@ function ride(from: number, control: (p: SledPhysics) => SledInput, seed = 1) {
   }
   return { p, st };
 }
-/** Head for the edge of the piste where a route leaves it, then ride on. */
+/** Keep to the old tracks until they lead off the piste, then ride on. */
 const into = (i: number, then: (p: SledPhysics) => SledInput) => (p: SledPhysics) => {
-  const r = track.sides[i], { from } = r.spec;
-  return p.line === track && p.s < from + 80 ? { steer: Math.max(-1, Math.min(1, (r.side * (p.s > from ? 9 : 5.5) - p.lat) * 0.9 - p.latV * 0.2)), boost: false } : then(p);
+  const r = track.sides[i], m = p.s - r.spec.from;
+  return p.line === track && m < 60 ? { steer: Math.max(-1, Math.min(1, (r.lead(m + p.v * 0.4) - p.lat) * 0.9 - p.latV * 0.2)), boost: false } : then(p);
 };
 
 describe('riding the side routes', () => {
@@ -54,6 +54,22 @@ describe('riding the side routes', () => {
     for (const lazy of [() => ({ steer: 0, boost: false }), (q: SledPhysics) => ({ steer: Math.sin(q.time * 9) > 0 ? 1 : -1, boost: true })]) {
       const { p, st } = ride(from, into(i, lazy)); console.log('  careless', p.time.toFixed(1), JSON.stringify(st));
       expect(st.bad).toBe(false); expect(p.finished).toBe(true); expect(p.time).toBeLessThan(200); expect(st.jump).toBeLessThan(0.5);
+    }
+  });
+  it.each([0, 1])('is entered by following the old tracks, however roughly, and no other way: route %i', (i) => {
+    const r = track.sides[i], go = (v: number, steer: (p: SledPhysics, m: number) => number) => {
+      const p = new SledPhysics(track); p.snowmen = []; p.placeAt(r.spec.from - 110, v);
+      while (p.line === track && p.s < r.spec.from + 120) p.step({ steer: steer(p, p.s - r.spec.from), boost: false });
+      if (p.line === r) for (let n = 0; n < 600; n++) p.step({ steer: 0, boost: false });
+      return p.line === r;
+    };
+    const middle = (p: SledPhysics) => Math.max(-1, Math.min(1, -p.lat * 0.5 - p.latV * 0.3));
+    for (const v of [15, 19, 23]) {
+      // Tapping a key now and then, joining the tracks early or late.
+      for (const join of [-100, -70, -45]) expect(go(v, (p, m) => { if (m < join) return middle(p); const e = r.lead(m + p.v * 0.35) - p.lat - p.latV * 0.35; return Math.abs(e) > 0.45 ? Math.sign(e) : 0; }), `${v} m/s, joining at ${join}`).toBe(true);
+      // Leaning on the edge of the piste, or crossing the tracks, is not enough.
+      for (const from of [-100, -60, -30, 0, 20]) expect(go(v, (p, m) => (m > from ? r.side : middle(p))), `${v} m/s, holding the key from ${from}`).toBe(false);
+      expect(go(v, middle)).toBe(false);
     }
   });
   it('has snowmen on both', () => {

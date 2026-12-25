@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { Line } from '../track/Line';
 import { softDot } from './textures';
 
-/** Pooled CPU points: snow spray, landing puffs, fireworks. */
+/** Pooled CPU points: snow spray and landing puffs. */
 export class Burst {
   private pos: Float32Array; private vel: Float32Array; private life: Float32Array; private max: Float32Array;
   private size: Float32Array; private size0: Float32Array; private col: Float32Array; private grav: Float32Array;
@@ -44,6 +44,13 @@ export class Burst {
 }
 
 const viewScale = { value: 800 };
+/** Pixels to a radian, for sizing points by distance. */
+export const pointScale = viewScale;
+/** A hot pinpoint in a faint halo. */
+export function softSpark() {
+  const el = document.createElement('canvas'); el.width = el.height = 64; const c = el.getContext('2d')!, g = c.createRadialGradient(32, 32, 0, 32, 32, 32);
+  for (const [t, a] of [[0, 1], [0.22, 0.95], [0.4, 0.35], [0.7, 0.09], [1, 0]]) g.addColorStop(t, `rgba(255,255,255,${a})`); c.fillStyle = g; c.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(el);
+}
 export function setPointScale(h: number, fov: number) { viewScale.value = h / (2 * Math.tan((fov * Math.PI) / 360)); }
 let dot: THREE.Texture;
 function pointMaterial(additive: boolean) {
@@ -61,36 +68,50 @@ function pointMaterial(additive: boolean) {
   });
 }
 
-/** Endless snowfall: a box of flakes wrapped around the camera entirely on the GPU. */
+/**
+ * Endless heavy snowfall, entirely on the GPU. Two boxes of flakes are wrapped around the camera: big ones close by
+ * and a finer, deeper veil beyond. Each flake is drawn out along the way it crosses the picture, as an eye or a
+ * camera would see it, so a fast ride drives into the snow.
+ */
 export class Snowfall {
   readonly points: THREE.Points;
   private mat: THREE.ShaderMaterial;
-  private drift = new THREE.Vector3();
+  private drift = new THREE.Vector3(); private was = new THREE.Vector3(); private wind = new THREE.Vector3(); private t = 0;
   constructor(n: number) {
-    const p = new Float32Array(n * 3), r = new Float32Array(n);
-    for (let i = 0; i < n; i++) { p.set([Math.random() * 60, Math.random() * 30, Math.random() * 60], i * 3); r[i] = Math.random(); }
+    const p = new Float32Array(n * 3), r = new Float32Array(n * 2);
+    for (let i = 0; i < n; i++) { p.set([Math.random(), Math.random(), Math.random()], i * 3); r.set([Math.random(), Math.random() < 0.3 ? 0 : 1], i * 2); }
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(p, 3)); g.setAttribute('aR', new THREE.BufferAttribute(r, 1));
+    g.setAttribute('position', new THREE.BufferAttribute(p, 3)); g.setAttribute('aR', new THREE.BufferAttribute(r, 2));
     this.mat = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false,
-      uniforms: { uCam: { value: new THREE.Vector3() }, uDrift: { value: this.drift }, uTime: { value: 0 }, uScale: viewScale },
-      vertexShader: `attribute float aR; uniform vec3 uCam, uDrift; uniform float uTime, uScale; varying float vA;
-        void main(){ vec3 box = vec3(60.0, 30.0, 60.0);
-          vec3 p = position + uDrift * (0.7 + 0.6 * aR); p.x += sin(uTime * (0.6 + aR) + aR * 40.0) * 0.6;
+      uniforms: { uCam: { value: new THREE.Vector3() }, uDrift: { value: this.drift }, uRel: { value: new THREE.Vector3() }, uTime: { value: 0 }, uScale: viewScale, uAmount: { value: 1 } },
+      vertexShader: `attribute vec2 aR; uniform vec3 uCam, uDrift, uRel; uniform float uTime, uScale, uAmount; varying float vA; varying vec3 vS;
+        void main(){ float far = aR.y, r = aR.x; vec3 box = mix(vec3(34.0, 20.0, 34.0), vec3(110.0, 46.0, 110.0), far);
+          vec3 p = position * box + uDrift * (0.75 + 0.5 * r); p.x += sin(uTime * (0.6 + r) + r * 40.0) * 0.5; p.z += cos(uTime * (0.5 + r) + r * 70.0) * 0.4;
           p = mod(p - uCam + box * 0.5, box) - box * 0.5 + uCam;
           vec4 mv = viewMatrix * vec4(p, 1.0); gl_Position = projectionMatrix * mv; float d = -mv.z;
-          gl_PointSize = clamp((0.035 + 0.05 * aR * aR) * uScale / max(d, 1.0), 1.2, 16.0);
-          vA = smoothstep(1.0, 3.5, d) * (1.0 - smoothstep(20.0, 30.0, d)) * (0.45 + 0.5 * aR); }`,
-      fragmentShader: `varying float vA; void main(){ float r = length(gl_PointCoord - 0.5); float a = smoothstep(0.5, 0.12, r) * vA; if (a < 0.01) discard; gl_FragColor = vec4(vec3(0.86, 0.92, 1.0), a);
+          if (d < 0.5 || fract(r * 57.0) > uAmount) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 0.0; return; }
+          // Where it was when the shutter opened, in pixels from here.
+          vec4 mb = viewMatrix * vec4(p + uRel, 1.0); vec2 s = (mv.xy / d - mb.xy / max(0.5, -mb.z)) * uScale;
+          float size = clamp((mix(0.036, 0.078, far) + 0.060 * r * r) * uScale / d, 1.6, 15.0), len = min(length(s), 26.0);
+          gl_PointSize = size + len; vS = vec3(len > 0.01 ? normalize(s) * vec2(1.0, -1.0) * len : vec2(0.0), size) / gl_PointSize;
+          vA = smoothstep(1.0, 3.0, d) * (1.0 - smoothstep(0.36, 0.5, d / box.x)) * (0.55 + 0.45 * r) * mix(1.0, 0.85, far) * pow(size / (size + len), 0.6); }`,
+      fragmentShader: `varying float vA; varying vec3 vS; void main(){ vec2 q = gl_PointCoord - 0.5; float l = dot(vS.xy, vS.xy), h = l > 0.0 ? clamp(dot(q, vS.xy) / l, -0.5, 0.5) : 0.0;
+        float a = smoothstep(0.5, 0.0, length(q - vS.xy * h) / vS.z) * (1.0 - 0.75 * smoothstep(0.1, 0.5, abs(h))) * vA * 1.25; if (a < 0.01) discard; gl_FragColor = vec4(vec3(0.86, 0.92, 1.0), a);
 #include <tonemapping_fragment>
 #include <colorspace_fragment>
  }`,
     });
     this.points = new THREE.Points(g, this.mat); this.points.frustumCulled = false;
   }
-  update(cam: THREE.Vector3, dt: number) {
-    this.drift.x += dt * 0.5; this.drift.y -= dt * 1.7; this.drift.z += dt * 0.25;
-    this.mat.uniforms.uCam.value.copy(cam); this.mat.uniforms.uTime.value += dt;
+  /** `amount` thins the snow out, from 1 (all of it) to 0. */
+  update(cam: THREE.Vector3, dt: number, amount = 1) {
+    // Gusts: the wind swings about and flurries come and go.
+    this.t += dt; const { t } = this, gust = 0.5 + 0.5 * Math.sin(t * 0.37) * Math.sin(t * 0.83 + 1);
+    this.wind.set(1.0 + 2.6 * gust, -2.3 - 0.5 * gust, 0.5 + 0.9 * Math.sin(t * 0.29)); this.drift.addScaledVector(this.wind, dt);
+    // How far a flake moves against the camera while the shutter is open; a cut to another place does not count.
+    const u = this.mat.uniforms, rel = u.uRel.value as THREE.Vector3; rel.subVectors(cam, this.was); this.was.copy(cam); if (dt <= 0 || rel.length() > 45 * dt + 0.5) rel.set(0, 0, 0); else rel.divideScalar(dt); rel.sub(this.wind).multiplyScalar(0.009);
+    u.uCam.value.copy(cam); u.uTime.value += dt; u.uAmount.value = amount;
   }
 }
 

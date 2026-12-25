@@ -77,9 +77,21 @@ export function pineMaterial() {
   return m;
 }
 
-export interface PineShape { whorls: number; arms: number; segs: number; wide: number }
+/** `load` scales the snow; `bough` is told the course of each branch, from trunk to tip. */
+export interface PineShape { whorls: number; arms: number; segs: number; wide: number; load?: number; bough?: (path: THREE.Vector3[]) => void }
+/** The same boughs with lights hung in them: `aLit` is the coloured light falling on each vertex. */
+export function litPineMaterial() {
+  const base = pineMaterial(), m = base.clone(); m.color.setRGB(0.5, 0.74, 0.5); m.onBeforeCompile = (s, r) => {
+    base.onBeforeCompile(s, r);
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 aLit; varying vec3 vLit;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvLit = aLit;');
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vLit;').replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += (diffuseColor.rgb * 0.95 + 0.010) * vLit;');
+  };
+  return m;
+}
 export const PINE_HI: PineShape = { whorls: 23, arms: 9, segs: 3, wide: 0.4 };
 export const PINE_LO: PineShape = { whorls: 11, arms: 6, segs: 1, wide: 0.72 };
+/** For trees so far off that they are only a few dozen pixels tall. */
+export const PINE_FAR: PineShape = { whorls: 7, arms: 5, segs: 1, wide: 1 };
 /** Bough length by height fraction. The village tree's lights are strung to match. */
 export const pineRadius = (f: number) => (1 - f) ** 0.86 * 2.5 + 0.28;
 
@@ -90,15 +102,18 @@ export function pineGeometry(seed: number, q: PineShape = PINE_HI) {
     pos.push(x, y, z); n.set(nx, ny, nz).normalize(); nor.push(n.x, n.y, n.z); uv.push(u, v); col.push(...c); snow.push(s); return pos.length / 3 - 1;
   };
   const branch = (y: number, az: number, L: number, W: number, rise: number, droop: number, shade: number, load: number) => {
+    const path: THREE.Vector3[] = []; load *= q.load ?? 1;
     const ca = Math.cos(az), sa = Math.sin(az), bend = (rnd() - 0.5) * 0.35, start = pos.length / 3;
     for (let i = 0; i <= q.segs; i++) {
       const u = i / q.segs, out = 0.05 + L * u, drop = rise * L * u - droop * L * u ** 1.7 + 0.16 * L * droop * u ** 5, side = bend * L * u * u;
+      path.push(new THREE.Vector3(ca * out - sa * side, y + drop, sa * out + ca * side));
       const fold = W * (0.3 + droop * 0.34), ao = shade * (0.34 + 0.66 * u);
       for (const k of [-1, 0, 1]) {
         const w = k * W * 0.5 + side, x = ca * out - sa * w, z = sa * out + ca * w;
         vert(x, y + drop - Math.abs(k) * fold * 0.5, z, ca * (0.45 + 0.4 * u) - sa * k * 0.45, 0.75, sa * (0.45 + 0.4 * u) + ca * k * 0.45, 0.01 + u * 0.98, k < 0 ? V0 : k ? V1 : VM, [ao, ao, ao], load);
       }
     }
+    q.bough?.(path);
     for (let i = 0; i < q.segs; i++) for (let k = 0; k < 2; k++) { const a = start + i * 3 + k; idx.push(a, a + 1, a + 3, a + 1, a + 4, a + 3); }
   };
   for (let t = 0; t < q.whorls; t++) {

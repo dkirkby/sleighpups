@@ -84,10 +84,12 @@ export class Track extends Line {
   /** Snow height (no ramps) in the track frame, relative to the centre line at `s`. */
   private profile(s: number, lat: number) {
     const a = Math.abs(lat);
+    // The piled-up edge is worn down where old tracks go over it.
+    let gap = 0; for (const r of this.sides) { const m = s - r.spec.from; if (m > -40 && m < 75 && lat * r.side > 3) { const to = r.lead(m); gap = 0.85 * (1 - smoothstep(1.6, 3.4, Math.abs(lat - to))) * (1 - smoothstep(9.5, 14, Math.abs(to))); } }
     let h = -this.bank(s) * clamp(lat, -9, 9);
     // Snow thrown to the sides by the groomer, never quite evenly.
     const side = Math.sign(lat) * 6, heap = noise2(s * 0.052, side) + 0.6 * noise2(s * 0.19, side + 2);
-    h += (1 + 0.13 * heap) * smoothstep(4.9 + 0.35 * heap, 8.6, a);
+    h += (1 + 0.13 * heap) * (1 - gap) * smoothstep(4.9 + 0.35 * heap, 8.6, a);
     for (const m of MOGULS) {
       if (s < m.s0 || s > m.s1) continue;
       const env = smoothstep(m.s0, m.s0 + 14, s) * (1 - smoothstep(m.s1 - 14, m.s1, s)) * (1 - smoothstep(5, 9, a));

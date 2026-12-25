@@ -30,6 +30,8 @@ export function strike(rate: number, f: number, hard: boolean) {
 }
 /** Pitch of each dog's bark: Bear, Daisy, LuLu. */
 const VOICE = [0.88, 1.05, 1.28];
+/** Loudness of a yelp at the hardest knock. Gentler ones fall off a little faster than the force does, as the mixer evens out some of the difference. */
+const YELP = 0.5;
 
 export class AudioEngine {
   private ctx?: AudioContext;
@@ -165,6 +167,12 @@ export class AudioEngine {
   }
   /** Wood snapping: a snowman's arm, or a branch. */
   snap(at: THREE.Vector3) { if (!this.ctx) return; const t = this.ctx.currentTime, to = this.spot('jolts', at, 1); this.hit(to, t, 'bandpass', 2600, 0.5, 0.03, 1.5); this.hit(to, t + 0.025, 'bandpass', 1500, 0.35, 0.05, 1.5); this.hit(to, t + 0.04, 'lowpass', 600, 0.2, 0.12); }
+  private coned = 0;
+  /** A pine cone knocked aside: a dry, hollow little rattle. */
+  cone(at: THREE.Vector3, hard: number) {
+    if (!this.ctx) return; const t = this.ctx.currentTime; if (t - this.coned < 0.05) return; this.coned = t;
+    const to = this.spot('life', at, 1), f = 1500 + Math.random() * 900; for (const [d, k] of [[0, 1], [0.018, 0.55], [0.041, 0.4]]) this.hit(to, t + d, 'bandpass', f * (1 + d * 6), 0.34 * hard * k, 0.022, 5); this.tone(to, f * 0.42, t, 0.07 * hard, 0.05, 'triangle');
+  }
   /** Packed snow giving way: a soft heavy thump, a burst of crunching grains, then bits pattering down. */
   snowman(k: number, at: THREE.Vector3) {
     k *= 0.62;
@@ -196,6 +204,23 @@ export class AudioEngine {
     }
     out.connect(this.dogs[seat].in); o.start(t); o.stop(t + 0.22); n.start(t, Math.random()); n.stop(t + 0.22);
   }
+  /**
+   * A yelp from a dog of twenty kilos or so: a cry that leaps up and falls away, sung from the chest and shaped by a
+   * long muzzle. `force` (0 to 1) is how hard the knock was, and makes it louder, higher and longer.
+   */
+  yelp(seat: number, dog: number, force: number, delay = 0) {
+    if (!this.ctx) return;
+    const c = this.ctx, t = c.currentTime + delay, out = c.createGain(), voice = VOICE[dog] ** 0.7, top = 560 * voice * (0.84 + 0.36 * force) * (0.96 + Math.random() * 0.08), peak = YELP * force ** 1.4, len = 0.11 + 0.17 * force, end = t + len + 0.09;
+    out.gain.setValueAtTime(0.0001, t); out.gain.linearRampToValueAtTime(peak, t + 0.018); out.gain.setValueAtTime(peak, t + len * 0.45); out.gain.exponentialRampToValueAtTime(0.0002, end);
+    const sweep = (f: AudioParam, k: number) => { f.setValueAtTime(top * 0.6 * k, t); f.exponentialRampToValueAtTime(top * k, t + len * 0.32); f.exponentialRampToValueAtTime(top * 0.88 * k, t + len * 0.6); f.exponentialRampToValueAtTime(top * 0.5 * k, end); };
+    // The note itself, warm and round...
+    const hum = c.createOscillator(), hg = c.createGain(); hum.type = 'triangle'; sweep(hum.frequency, 1); hg.gain.value = 0.7; hum.connect(hg).connect(out);
+    // ...and the throat: a rougher copy with some breath in it, ringing in the mouth.
+    const rasp = c.createOscillator(), n = c.createBufferSource(), ng = c.createGain(); rasp.type = 'sawtooth'; sweep(rasp.frequency, 1); n.buffer = this.noise; ng.gain.value = 0.18 + 0.15 * force; n.connect(ng);
+    for (const [f, q, k] of [[640, 2.5, 0.55], [1180, 4, 0.5 + 0.3 * force], [2300, 5, 0.12 + 0.12 * force]]) { const b = c.createBiquadFilter(), g = c.createGain(); b.type = 'bandpass'; b.Q.value = q; b.frequency.value = f * voice; g.gain.value = k; rasp.connect(b); ng.connect(b); b.connect(g).connect(out); }
+    for (const o of [hum, rasp]) { o.start(t); o.stop(end + 0.01); } n.start(t, Math.random()); n.stop(end + 0.01);
+    out.connect(this.dogs[seat].in);
+  }
   wobble() { if (!this.ctx) return; const t = this.ctx.currentTime; for (let i = 0; i < 5; i++) this.tone(this.body.in, 620 - i * 70 + (i % 2) * 120, t + i * 0.11, 0.1, 0.12, 'triangle'); }
   /** The village tree rings out. */
   finish(tree: THREE.Vector3) {
@@ -203,6 +228,24 @@ export class AudioEngine {
     const t = this.ctx.currentTime, to = this.spot('life', tree, 5, 45, 0.8);
     [0, 4, 7, 12, 7, 12, 16, 19, 24].forEach((n, i) => this.bell(to, 523.25 * 2 ** (n / 12), t + i * 0.13, 0.2));
   }
-  /** A firework, heard a moment after it is seen. `far` is its distance in metres. */
-  pop(at: THREE.Vector3, far: number) { if (!this.ctx) return; const t = this.ctx.currentTime + far / 340, to = this.spot('jolts', at, 3, 60, 0.9); this.hit(to, t, 'lowpass', 500, 0.4, 0.4); this.hit(to, t + 0.12, 'highpass', 4500, 0.07, 0.6); }
+  /** Fireworks are heard a moment after they are seen: `lag` is how long the sound takes to arrive. A shell thumps out of its mortar, and some whistle on the way up. */
+  launch(at: THREE.Vector3, lag: number) {
+    if (!this.ctx) return; const c = this.ctx, t = c.currentTime + lag, to = this.spot('jolts', at, 3, 50, 0.7); this.hit(to, t, 'lowpass', 160, 0.7, 0.16);
+    if (Math.random() < 0.4) { const o = c.createOscillator(), g = c.createGain(); o.frequency.setValueAtTime(900, t); o.frequency.exponentialRampToValueAtTime(2300 + Math.random() * 700, t + 1.1); this.env(g, t, 0.035, 0.3, 0.9); o.connect(g).connect(to); o.start(t); o.stop(t + 1.3); }
+  }
+  /** The bang: a sharp crack, a deep boom under it, then a long roll round the valley. */
+  boom(at: THREE.Vector3, lag: number, size: number) {
+    if (!this.ctx) return; const c = this.ctx, t = c.currentTime + lag, to = this.spot('jolts', at, 4, 60, 1.1), o = c.createOscillator(), g = c.createGain();
+    o.frequency.setValueAtTime(105, t); o.frequency.exponentialRampToValueAtTime(34, t + 0.35); this.env(g, t, 0.75 * size, 0.005, 0.5); o.connect(g).connect(to); o.start(t); o.stop(t + 0.6);
+    this.hit(to, t, 'bandpass', 1500, 0.32 * size, 0.05); this.hit(to, t, 'lowpass', 420, 0.75 * size, 0.45); this.hit(to, t + 0.05, 'lowpass', 170, 0.4 * size, 1.5);
+  }
+  /** A great foot settling into deep snow, a long way off: more felt than heard. */
+  tread(at: THREE.Vector3, lag: number) {
+    if (!this.ctx) return; const c = this.ctx, t = c.currentTime + lag, to = this.spot('jolts', at, 3, 46, 0.7), o = c.createOscillator(), g = c.createGain();
+    o.frequency.setValueAtTime(64, t); o.frequency.exponentialRampToValueAtTime(29, t + 0.3); this.env(g, t, 0.13, 0.02, 0.5); o.connect(g).connect(to); o.start(t); o.stop(t + 0.6); this.hit(to, t, 'lowpass', 210, 0.12, 0.3);
+  }
+  /** Dozens of tiny reports, thickening and dying away. */
+  crackle(at: THREE.Vector3, lag: number) { if (!this.ctx) return; const t = this.ctx.currentTime + lag, to = this.spot('jolts', at, 4, 60, 0.5); for (let i = 0; i < 46; i++) this.hit(to, t + (Math.random() + Math.random()) * 0.45, 'highpass', 2200 + Math.random() * 3000, 0.1 + Math.random() * 0.2, 0.012 + Math.random() * 0.02); }
+  /** Bells for a name in lights. */
+  cheer(at: THREE.Vector3) { if (!this.ctx) return; const t = this.ctx.currentTime, to = this.spot('life', at, 4, 45, 0.7); [0, 4, 7, 12, 16].forEach((n, i) => this.bell(to, 523.25 * 2 ** (n / 12), t + i * 0.07, 0.13)); }
 }

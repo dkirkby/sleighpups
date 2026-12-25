@@ -39,6 +39,8 @@ export const CHALLENGE = {
   crookedSlip: 0.85,   // sideways slide that makes a landing crooked
   bumps: 0.65,             // height of the lumps in the snow
   bumpKick: 1.7,        // how hard a lump under one runner twists the sled
+  rutPull: 1.7,         // how firmly old tracks hold the runners
+  worstJolt: 9,         // sudden change of speed, m/s, that gets the loudest yelps out of the pups
   treeCost: 17,         // stability lost to a tree or boulder off the piste
   snowmanGap: 36,      // average metres between snowmen
   snowmanClear: 1.3,   // closest most may stand to the racing line; contact is at 1.12

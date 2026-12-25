@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import type { Steps } from './Detail';
 
 interface Item { s: number; m: THREE.Matrix4; c?: THREE.Color }
 
@@ -10,7 +12,7 @@ export class Instancer {
   private items: Item[] = [];
   constructor(
     private geo: THREE.BufferGeometry, private mat: THREE.Material,
-    private opts: { cast?: boolean; receive?: boolean; chunk?: number } = {},
+    private opts: { cast?: boolean; receive?: boolean; chunk?: number; steps?: Steps } = {},
   ) {}
   add(s: number, m: THREE.Matrix4, c?: THREE.Color) { this.items.push({ s, m: m.clone(), c: c?.clone() }); }
   get count() { return this.items.length; }
@@ -34,7 +36,7 @@ export class Instancer {
       });
       mesh.castShadow = !!this.opts.cast;
       mesh.receiveShadow = !!this.opts.receive;
-      mesh.computeBoundingSphere();
+      mesh.computeBoundingSphere(); if (this.opts.steps) mesh.userData.steps = this.opts.steps;
       parent.add(mesh);
       meshes.push({ mesh, s: (b + 0.5) * size });
     }
@@ -85,4 +87,14 @@ export function merge(parts: { g: THREE.BufferGeometry; m?: THREE.Matrix4; color
   out.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   out.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   return out;
+}
+
+/** Many still meshes made into one for each material, so that each material is a single draw. */
+export function fuse(group: THREE.Object3D) {
+  const by = new Map<THREE.Material, THREE.Mesh[]>(); group.updateMatrixWorld(true);
+  group.traverse((o) => { if (o instanceof THREE.Mesh) { const l = by.get(o.material); if (l) l.push(o); else by.set(o.material, [o]); } });
+  return [...by].map(([mat, list]) => {
+    const m = new THREE.Mesh(mergeGeometries(list.map((o) => (o.geometry as THREE.BufferGeometry).clone().applyMatrix4(o.matrixWorld)))!, mat);
+    m.castShadow = list.some((o) => o.castShadow); m.receiveShadow = list.some((o) => o.receiveShadow); return m;
+  });
 }

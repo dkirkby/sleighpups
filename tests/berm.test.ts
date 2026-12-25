@@ -3,7 +3,7 @@ import { SledPhysics } from '../src/physics/SledPhysics';
 import { Track } from '../src/track/TrackSpline';
 
 it('keeps a sled that is held hard against the fence low and inside it', () => {
-  const track = new Track();
+  const track = new Track(); track.sides.length = 0; // or it would turn off down one of the hidden routes
   for (const steer of [-1, 1]) {
     const p = new SledPhysics(track); p.launch();
     let high = 0, out = 0;

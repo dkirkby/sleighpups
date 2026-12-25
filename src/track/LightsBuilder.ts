@@ -46,7 +46,7 @@ export class Lights {
     curve.add(new THREE.LineCurve3(new THREE.Vector3(ARCH_R, LEG, 0), new THREE.Vector3(ARCH_R, -0.7, 0)));
     const frame = new Instancer(new THREE.TubeGeometry(curve, 60, 0.09, 7), darkWood(), { cast: true });
     const bulbGeo = new THREE.SphereGeometry(0.082, 7, 5);
-    const bulbs = new Instancer(bulbGeo, bulbMaterial());
+    const bulbs = new Instancer(bulbGeo, bulbMaterial(), { steps: [{ at: 70, geo: new THREE.OctahedronGeometry(0.09) }] });
     const N = 62, owner: number[] = [];
     const base = new THREE.Matrix4(), p = new THREE.Vector3();
     track.arches.forEach((a, k) => {
@@ -95,7 +95,7 @@ export class Lights {
     ]);
     const posts = new Instancer(post, wood, { cast: true, receive: true });
     const rails = new Instancer(rail, wood, { cast: true, receive: true });
-    const bulbs = new Instancer(new THREE.SphereGeometry(0.075, 6, 5).scale(1, 1.35, 1), bulbMaterial());
+    const bulbs = new Instancer(new THREE.SphereGeometry(0.075, 6, 5).scale(1, 1.35, 1), bulbMaterial(), { chunk: 80, steps: [{ at: 60, geo: new THREE.OctahedronGeometry(0.085).scale(1, 1.3, 1) }] });
     const wires: number[] = [];
     const palette = COLORS.bulbs.map((h) => new THREE.Color(h));
     const step = 4;
@@ -105,10 +105,11 @@ export class Lights {
       for (let s = -40; s <= TRACK.length - 20; s += step) {
         // Leave natural gaps on straights; always fence the outside of a bend.
         const outside = Math.abs(track.curvature(s)) > 0.004 && Math.sign(track.curvature(s)) === -side;
-        if (!outside && noise2(s * 0.017, side * 5 + 40) < -0.28) { prev = null; continue; }
+        const turning = track.sides.find((r) => r.side === side && s > r.spec.from - 95 && s < r.spec.from + 150);
+        if (!outside && !turning && noise2(s * 0.017, side * 5 + 40) < -0.28) { prev = null; continue; }
         const w = track.toWorld(s, side * TRACK.fenceLat);
-        // Nothing marks where the side routes slip away but a missing stretch of fence.
-        if (track.sides.some((r) => { const q = r.project(w.x, w.z); return Math.abs(q.lat) < r.halfWidth(q.s) + 0.9 && q.s > -9 && q.s < r.length + 20; })) { prev = null; continue; }
+        // Around a turning the fence is whole but for the gap where the old tracks run through it.
+        if (turning ? turning.gap(s) : track.sides.some((r) => { const q = r.project(w.x, w.z); return Math.abs(q.lat) < r.halfWidth(q.s) + 0.9 && q.s > -9 && q.s < r.length + 20; })) { prev = null; continue; }
         posts.add(s, xform(w.x, w.y, w.z, -track.heading(s) + (rnd() - 0.5) * 0.12, 1, 0.94 + rnd() * 0.14, 1, (rnd() - 0.5) * 0.06, (rnd() - 0.5) * 0.06));
         if (prev) {
           for (const h of [0.95, 0.5]) rails.add(s - step / 2, between({ ...prev, y: prev.y + h + (rnd() - 0.5) * 0.05 }, { ...w, y: w.y + h + (rnd() - 0.5) * 0.05 }, 0.09, 0.16));

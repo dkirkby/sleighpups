@@ -75,5 +75,7 @@ export class DogPack {
   readonly dogs = [new DogBody(0, -0.7), new DogBody(0.5, 0.3), new DogBody(1, 1.35)];
   reset() { this.dogs.forEach((d) => d.reset()); }
   step(sled: SledPhysics) { for (const d of this.dogs) d.step(sled, PHYS.dt); }
+  /** A blow of `force` (0 to 1) from `side` (-1 left, 1 right, 0 ahead): they start, heads duck and ears fly. */
+  flinch(force: number, side: number) { for (const d of this.dogs) { d.up.v += 1.1 * force; d.headPitch.v -= 5 * force; d.headRoll.v -= side * 4 * force; d.roll.v -= side * 2.2 * force; d.earL.v += 9 * force; d.earR.v += 9 * force; } }
   excite(amount: number) { for (const d of this.dogs) d.excite = Math.min(1.4, d.excite + amount); }
 }

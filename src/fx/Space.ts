@@ -56,16 +56,16 @@ function room(c: BaseAudioContext, seconds: number, fall: number, density: numbe
 
 /** Everything heard is somewhere: this keeps track of where, relative to the camera, and of the echo around it. */
 export class Space {
-  private wet: GainNode; private open: GainNode; private rock: GainNode; private places: Place[] = [];
+  private wet: GainNode; private open: GainNode; private rock: GainNode; private rockIn: ConvolverNode; private near = false; private quiet = 0; private places: Place[] = [];
   private ear = new THREE.Matrix4();
   constructor(readonly c: BaseAudioContext, out: AudioNode) {
     this.wet = c.createGain(); this.wet.channelCount = 1; this.wet.channelCountMode = 'explicit';
-    const hall = (b: AudioBuffer) => { const v = c.createConvolver(), g = c.createGain(); v.buffer = b; this.wet.connect(v).connect(g).connect(out); return g; };
+    const hall = (b: AudioBuffer) => { const v = c.createConvolver(), g = c.createGain(); v.buffer = b; v.connect(g).connect(out); return { v, g }; };
     // Fresh snow soaks up nearly everything; what comes back is the far side of the valley.
-    this.open = hall(room(c, 2.4, 2.6, 0.32, 0.1, [[0.17, 1.6, -0.8], [0.29, 1.4, 0.9], [0.47, 1.1, -0.4], [0.71, 0.8, 0.6], [1.02, 0.5, -0.7]], 3));
+    const open = hall(room(c, 2.4, 2.6, 0.32, 0.1, [[0.17, 1.6, -0.8], [0.29, 1.4, 0.9], [0.47, 1.1, -0.4], [0.71, 0.8, 0.6], [1.02, 0.5, -0.7]], 3));
     // Bare rock a few metres to either side: quick, bright slaps from left and right.
-    this.rock = hall(room(c, 1.1, 5.5, 0.6, 0.45, [[0.011, 2.4, 1], [0.016, 2.2, -1], [0.027, 1.8, -0.9], [0.034, 1.7, 1], [0.052, 1.2, 0.8], [0.063, 1.1, -0.8], [0.09, 0.8, 0.5]], 8));
-    this.rock.gain.value = 0;
+    const rock = hall(room(c, 1.1, 5.5, 0.6, 0.45, [[0.011, 2.4, 1], [0.016, 2.2, -1], [0.027, 1.8, -0.9], [0.034, 1.7, 1], [0.052, 1.2, 0.8], [0.063, 1.1, -0.8], [0.09, 0.8, 0.5]], 8));
+    this.open = open.g; this.rock = rock.g; this.rockIn = rock.v; this.wet.connect(open.v); this.rock.gain.value = 0;
   }
   /** A spot to play things from into `to`, for good or for `seconds`. */
   place(to: AudioNode, at: THREE.Vector3, ref?: number, echo?: number, seconds = Infinity) {
@@ -76,6 +76,8 @@ export class Space {
     const now = this.c.currentTime; camera.updateMatrixWorld(); this.ear.copy(camera.matrixWorldInverse);
     this.places = this.places.filter((p) => { if (now < p.until) { p.move(this.ear, now); return true; } p.drop(); return false; });
     this.open.gain.setTargetAtTime(OPEN * (1 - 0.6 * walls) * (1 - 0.5 * trees), now, 0.2); this.rock.gain.setTargetAtTime(ROCK * walls, now, 0.12);
+    // An echo costs the same to work out whether or not it can be heard, so the gully's only runs in the gully.
+    if (walls > 0) { this.quiet = now; if (!this.near) { this.near = true; this.wet.connect(this.rockIn); } } else if (this.near && now > this.quiet + 2) { this.near = false; this.wet.disconnect(this.rockIn); }
   }
   get count() { return this.places.length; }
 }

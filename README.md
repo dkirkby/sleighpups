@@ -39,9 +39,26 @@ Whipping from side to side, hitting the fence or landing sideways costs stabilit
 
 About 40 snowmen crowd the racing line, in new places every ride, and some stand right on it. A square hit bursts one into lumps and costs about a fifth of your speed plus some stability. A glancing blow costs less, cracks it into a few big pieces that fly off sideways, and shoves the sled the other way. A near miss may take an arm off. You can also jump clean over them.
 
+The pups yelp when the sled hits something, be it a snowman, tree, fence or gate post. A light clip gets a small squeak from one of them; a hard crash sets off all three.
+
 The snow is uneven: ruts, ice, drifts and small bumps nudge the sled about, so it needs steering even on the straights.
 
-The marked piste is not the only way down. Two hidden routes leave it and come back just before the village. Nothing points them out, so watch the fences. (Spoilers: `SIDE_ROUTES` in `src/config.ts`.)
+The marked piste is not the only way down. Two hidden routes leave it and come back just before the village. There are no signs, but someone has been that way before: look for old sled tracks that curve off the racing line and out through a gap in the fence. Get your runners into the tracks and stay in them all the way to the gap; the ruts help to hold you. Cutting across at the last moment only finds the fence. The pups bark and look toward a turning as it comes up.
+
+<details><summary>Spoilers: where they are</summary>
+
+- **The whispering pines:** tracks lead off to the left from about 1,880 m to the village.
+- **The frozen gullies:** tracks lead off to the right from about 1,515 m to the village.
+
+Add `?s=300` or `?s=670` to the address to start just above one.
+
+</details>
+
+Six drift striders wander the valley sides: old walking lodges on six stilted legs, taller than the pines, with lamps lit and the stove going. They keep well away from the piste, but you may hear their feet come down.
+
+Pine cones lie about under the trees and on the piste. They fly if you hit them and never slow you down.
+
+Stay at the finish for the fireworks: the show runs about 50 seconds and writes each pup's name across the sky, front seat first, then all three together.
 
 The pups swap seats every time you restart. Great horned owls drop by to fly alongside; they never touch the sled and cannot affect the run.
 
@@ -65,7 +82,14 @@ The edited clips keep the same licences. Details are in `src/assets/owls/CREDITS
 ## Tuning
 
 - **Difficulty:** `CHALLENGE` in `src/config.ts` (arch and gate widths, weaving, penalties, how many snowmen and how close), plus `stabilityRegen` and `boostPerArch` in `PHYS`. `tests/difficulty.test.ts` prints how a simulated casual player does.
-- **Hidden routes:** `SIDE_ROUTES` in `src/config.ts` sets where they leave and rejoin, how far out they swing and where the gullies narrow. `src/track/SideRoute.ts` shapes the ground and `src/track/Rocks.ts` the rock.
+- **Hidden routes:** `SIDE_ROUTES` in `src/config.ts` sets where they leave and rejoin, how far out they swing and where the gullies narrow. `src/track/SideRoute.ts` shapes the ground and lays the old tracks that lead in (`LEAD`, `lead` and `gap`), `src/track/Rocks.ts` the rock.
+- **Following the tracks:** `rutPull` in `src/config.ts` is how firmly they hold the sled; `follow` in `src/physics/SledPhysics.ts` decides what counts as following them.
+- **Village and tree:** `src/track/Village.ts` lays out the houses, church, stalls and lamps, `src/track/villageTextures.ts` paints the walls and windows, and `src/track/ChristmasTree.ts` dresses the tree.
+- **Fireworks:** `src/fx/Fireworks.ts`. `script` is the running order, `kinds` the shells and `INK` the colour of each name.
+- **Pine cones:** `src/entities/PineCones.ts`.
+- **Drift striders:** `BEATS` in `src/entities/striderGait.ts` says where each one walks and `GRAND` how big they are; their looks are in `src/entities/Striders.ts`. A test keeps them at least 25 m from the piste and the hidden routes, with their feet planted.
+- **Falling snow:** `snow` in `src/quality.ts` is how many flakes; the wind and gusts are in `Snowfall` in `src/fx/Particles.ts`.
+- **Yelps:** every knock carries a `jolt`, the sudden change of speed it caused. `worstJolt` in `src/config.ts` is the one that gets the loudest yelp; the voice is `yelp` in `src/fx/AudioEngine.ts`.
 - **Snow surface:** `bumps` and `bumpKick` in `CHALLENGE` set the size of the small bumps and how hard they push; the look is `snowMaterial` in `src/track/TerrainBuilder.ts`.
 - **Scarves and light strings:** `CLOTH` in `src/config.ts`; scarf colours are in the `DOGS` table.
 - **Sleigh bells:** `BELLS` in `src/physics/Bells.ts` says where they hang, how big they are and which note each has; `buzz` and `wind` in the same file set how lively they are. Their loudness is in `ring` and their voice in `strike`, both in `src/fx/AudioEngine.ts`.
@@ -78,7 +102,11 @@ The edited clips keep the same licences. Details are in `src/assets/owls/CREDITS
 
 Speeds, jumps, bends, moguls and gates are all in `src/config.ts`. Dog bounciness is in `src/physics/DogPhysics.ts`; their looks are the `DOGS` table in `src/entities/DogFactory.ts`.
 
-Graphics quality drops automatically if frames run slow. URL options, combined with `&`:
+## Speed
+
+What is far away is drawn more simply, and what is out of view is not drawn at all. `src/track/Scatter.ts` sorts the trees and rocks one by one; `src/track/Detail.ts` swaps stretches of snow, bulbs and lumps for plainer ones. The distances are where each is built, in `src/track/PropsBuilder.ts`, `LightsBuilder.ts` and `TerrainBuilder.ts`.
+
+If frames run slow, the picture first gets slightly softer, then drops to medium and low quality (`src/quality.ts`). URL options, combined with `&`:
 
 - `?q=high`, `?q=medium` or `?q=low` fixes the quality
 - `?auto` lets the pups drive

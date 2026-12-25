@@ -27,7 +27,7 @@ export function buildTerrain(track: Track, q: Quality) {
   const cols = columns(), nc = cols.length + BAND.length * track.sides.length, xs = new Float64Array(nc);
   const rows = Math.floor((S1 - S0) / q.terrainStep) + 1;
   const z0 = track.centre(S0).z, z1 = track.centre(S1).z;
-  const pos = new Float32Array(rows * nc * 3), uv = new Float32Array(rows * nc * 2), glow = new Float32Array(rows * nc), ground = new Float32Array(rows * nc * 2);
+  const pos = new Float32Array(rows * nc * 3), uv = new Float32Array(rows * nc * 2), glow = new Float32Array(rows * nc), ground = new Float32Array(rows * nc * 2), lead = new Float32Array(rows * nc * 2);
   const arches = track.arches;
 
   let ai = 0;
@@ -45,6 +45,7 @@ export function buildTerrain(track: Track, q: Quality) {
       const t = track.terrain(x, z);
       pos[i * 3] = x; pos[i * 3 + 1] = t.y; pos[i * 3 + 2] = z;
       uv[i * 2] = t.lat; uv[i * 2 + 1] = t.s; ground[i * 2] = t.rock; ground[i * 2 + 1] = t.shade;
+      lead[i * 2] = 9; for (const side of track.sides) { const [off, plain] = side.tracks(t, x, z); if (plain) { lead[i * 2] = off; lead[i * 2 + 1] = plain; } }
       // Lumps catch the light and the hollows between them fall blue, or they would be hard to see coming.
       if (Math.abs(t.lat) < 8) ground[i * 2 + 1] += 0.09 - Math.min(0.2, track.bumps(t.s, t.lat) * 1.5); else if (t.side && Math.abs(t.sideLat) < t.side.halfWidth(t.sideS)) ground[i * 2 + 1] += 0.07 - Math.min(0.17, t.side.bumps(t.sideS, t.sideLat) * 1.3);
       let g = 0;
@@ -80,13 +81,14 @@ export function buildTerrain(track: Track, q: Quality) {
     g.setAttribute('aTrack', new THREE.BufferAttribute(uv.slice(r0 * nc * 2, (r1 + 1) * nc * 2), 2));
     g.setAttribute('aGlow', new THREE.BufferAttribute(glow.slice(r0 * nc, (r1 + 1) * nc), 1));
     g.setAttribute('aGround', new THREE.BufferAttribute(ground.slice(r0 * nc * 2, (r1 + 1) * nc * 2), 2));
-    const idx: number[] = [];
-    for (let r = 0; r < n - 1; r++) for (let c = 0; c < nc - 1; c++) {
-      const i = r * nc + c, j = i + nc;
-      idx.push(i, i + 1, j, i + 1, j + 1, j);
-    }
-    g.setIndex(idx);
-    const m = new THREE.Mesh(g, mat);
+    g.setAttribute('aLead', new THREE.BufferAttribute(lead.slice(r0 * nc * 2, (r1 + 1) * nc * 2), 2));
+    // Far stretches skip rows. The first and last always stay, so neighbours still meet without a crack.
+    const sheet = (by: number) => {
+      const idx: number[] = [], h = new THREE.BufferGeometry(); for (const k in g.attributes) h.setAttribute(k, g.attributes[k]);
+      for (let r = 0; r < n - 1; r += by) for (let c = 0; c < nc - 1; c++) { const i = r * nc + c, j = Math.min(n - 1, r + by) * nc + c; idx.push(i, i + 1, j, i + 1, j + 1, j); }
+      h.setIndex(idx); return h;
+    };
+    const m = new THREE.Mesh(sheet(1), mat); m.userData.steps = [{ at: 110, geo: sheet(2) }, { at: 280, geo: sheet(4) }];
     m.receiveShadow = true;
     group.add(m);
   }
@@ -103,20 +105,29 @@ export function snowMaterial() {
     sh.uniforms.uNoise = { value: snowNoiseTexture() };
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>
-        attribute vec2 aTrack, aGround; attribute float aGlow;
-        varying vec2 vTrack, vGround; varying float vGlow; varying vec3 vWp, vWn;`)
+        attribute vec2 aTrack, aGround, aLead; attribute float aGlow;
+        varying vec2 vTrack, vGround, vLead; varying float vGlow; varying vec3 vWp, vWn;`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
-        vTrack = aTrack; vGround = aGround; vGlow = aGlow; vWn = normal; vWp = (modelMatrix * vec4(position, 1.0)).xyz;`);
+        vTrack = aTrack; vGround = aGround; vLead = aLead; vGlow = aGlow; vWn = normal; vWp = (modelMatrix * vec4(position, 1.0)).xyz;`);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
         uniform sampler2D uNoise;
-        varying vec2 vTrack, vGround; varying float vGlow; varying vec3 vWp, vWn;
+        varying vec2 vTrack, vGround, vLead; varying float vGlow; varying vec3 vWp, vWn;
         float gOn, gIce, gDrift, gRock, gDetail; vec2 gWander; // piste, ice, loose snow, bare rock, nearness
         // Old sled tracks. Each family drifts from side to side on its own, so they meet and part.
         float tracks(vec2 t) {
           float a = texture2D(uNoise, vec2((t.x + gWander.x * 9.0) * 0.115, t.y * 0.0019)).g;
           float b = texture2D(uNoise, vec2((t.x - gWander.x * 7.0 + gWander.y * 5.0) * 0.21 + 0.37, t.y * 0.0033)).r;
           return smoothstep(0.30, 0.52, min(a + 0.07, b));
+        }
+        // Three sleds turned off here before, each a pair of runners. x: how deep in a groove, y: on the lip thrown up beside one.
+        vec2 grooves(float off, float s, float w) {
+          vec2 g = vec2(0.0);
+          for (int i = 0; i < 3; i++) {
+            float k = float(i), x = abs(abs(off + 0.62 - k * 0.66 - 0.17 * sin(s * 0.055 + k * 2.3) - 0.07 * sin(s * 0.21 + k)) - 0.42);
+            g = max(g, vec2(smoothstep(w, w * 0.3, x), smoothstep(w * 2.3, w * 1.5, x)));
+          }
+          return vec2(g.x, g.y * (1.0 - g.x));
         }
         // Height of the fine relief, in metres. Each part is only worked out where some of it will show.
         float relief(vec2 t, vec2 w, float rut) {
@@ -133,15 +144,17 @@ export function snowMaterial() {
         float dist = length(vViewPosition); gDetail = 1.0 - smoothstep(25.0, 140.0, dist);
         vec4 broad = texture2D(uNoise, vec2(vTrack.x * 0.018 + 0.13, vTrack.y * 0.0062)), patchy = texture2D(uNoise, vec2(vTrack.x * 0.05, vTrack.y * 0.017 + 0.4));
         gOn = 1.0 - smoothstep(4.4, 7.6, abs(vTrack.x) + (patchy.r - 0.5) * 5.0);
-        gIce = smoothstep(0.52, 0.60, broad.g * 0.6 + patchy.g * 0.4) * gOn;
+        float lead = vLead.y * smoothstep(2.6, 1.5, abs(vLead.x)), wide = max(0.085, fwidth(vLead.x) * 0.9); vec2 groove = lead > 0.0 ? grooves(vLead.x, vTrack.y, wide) * lead * min(1.0, sqrt(0.085 / wide) * 1.25) : vec2(0.0);
+        gIce = smoothstep(0.52, 0.60, broad.g * 0.6 + patchy.g * 0.4) * gOn * (1.0 - lead);
         gDrift = smoothstep(0.47, 0.62, broad.r * 0.55 + texture2D(uNoise, vWp.xz * 0.043).g * 0.45) * (1.0 - gIce);
         float groomed = smoothstep(0.50, 0.40, broad.r) * (1.0 - gIce) * (1.0 - gDrift) * gOn;
         gWander = texture2D(uNoise, vec2(vTrack.y * 0.0031, 0.31)).rg - 0.5;
-        float rut0 = gOn > 0.0 ? tracks(vTrack) : 1.0;
+        float rut0 = gOn > 0.0 ? mix(tracks(vTrack), 1.0, lead * 0.85) : 1.0;
         float pw = texture2D(uNoise, vWp.xz * 0.013).r;
         diffuseColor.rgb *= mix(vec3(0.84, 0.905, 1.0), vec3(1.0), smoothstep(0.3, 0.65, pw));
         diffuseColor.rgb *= mix(vec3(1.0), mix(vec3(0.66, 0.77, 0.94), vec3(1.0), rut0), gOn * (1.0 - 0.8 * gDrift) * (1.0 - 0.45 * groomed));
         diffuseColor.rgb *= mix(vec3(1.0), vec3(0.50, 0.66, 0.83), gIce * (0.35 + 0.65 * rut0));
+        diffuseColor.rgb *= mix(vec3(1.0), vec3(0.93, 0.955, 0.99), lead * smoothstep(1.9, 1.1, abs(vLead.x))) * mix(vec3(1.0), vec3(0.72, 0.80, 0.92), groove.x) * (1.0 + 0.05 * groove.y);
         float cord = sin(vTrack.x * 33.0) * groomed * (1.0 - smoothstep(7.0, 24.0, dist)); diffuseColor.rgb *= 1.0 + 0.07 * cord;
         gRock = vGround.x * smoothstep(0.90, 0.70, vWn.y + (texture2D(uNoise, vWp.xz * 0.11).g - 0.5) * 0.35);
         vec3 wn = normalize(vWn); float bed = gRock > 0.01 ? face(vWp, wn) : 0.5;
@@ -157,6 +170,7 @@ export function snowMaterial() {
           float rx = gOn > 0.0 ? tracks(vTrack + vec2(e, 0.0)) : 1.0;
           float hx = relief(vTrack, vWp.xz + vec2(e, 0.0), rx) - h0, hz = relief(vTrack, vWp.xz + vec2(0.0, e), rut0) - h0;
           vec3 bump = vec3(hx, 0.0, hz) / e * 0.85 * gDetail * (1.0 - gRock); bump.x += cos(vTrack.x * 33.0) * 0.16 * groomed * (1.0 - smoothstep(5.0, 18.0, dist));
+          if (lead > 0.0 && wide < 0.3) { vec2 l = grooves(vLead.x - 0.03, vTrack.y, wide), r = grooves(vLead.x + 0.03, vTrack.y, wide); bump.x += ((l.x - r.x) * 0.026 + (r.y - l.y) * 0.011) / 0.06 * lead; }
           if (gRock > 0.01) { float s = 0.06; vec3 r = vec3(face(vWp + vec3(s, 0.0, 0.0), wn), face(vWp + vec3(0.0, s, 0.0), wn), face(vWp + vec3(0.0, 0.0, s), wn)) - bed; bump += r / s * 0.24 * gRock * (1.0 - smoothstep(20.0, 90.0, dist)); }
           normal = normalize(normal - (viewMatrix * vec4(bump, 0.0)).xyz);
         }`)
