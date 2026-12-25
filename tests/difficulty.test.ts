@@ -11,6 +11,6 @@ it('challenges a casual player without beating them', () => {
   console.log(JSON.stringify(Object.fromEntries(Object.entries(a).map(([k, v]) => [k, +v.toFixed(2)]))));
   expect(a.missed).toBeGreaterThan(8);
   expect(a.missed).toBeLessThan(a.targets * 0.25);
-  expect(a.snowmen).toBeGreaterThan(0.5); expect(a.snowmen).toBeLessThan(7);
+  expect(a.snowmen).toBeGreaterThan(7); expect(a.snowmen).toBeLessThan(15); // of about 38
   expect(a.wobbles).toBeLessThan(2);
 });

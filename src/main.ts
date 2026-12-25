@@ -98,7 +98,7 @@ class Game {
     this.ropes = [-1, 1].map((side) => new LightRope(27, side < 0 ? 4.7 : 5.2, side, COLORS.bulbs, bulbMaterial(), dot, snowAt));
     this.ropes.forEach((r) => scene.add(r.group));
     this.snowmen = new Snowmen(this.track, snowAt); this.snowmen.place(this.sim.snowmen); scene.add(this.snowmen.group);
-    this.owls = new Owls(this.track, scene, this.q, this.fur);
+    this.owls = new Owls(this.track, scene);
     this.owls.onHoot = (kind, pan, volume, delay) => this.audio.hoot(kind, pan, volume, delay);
     this.lantern.position.set(0, 1.75, -2.5); this.sled.root.add(this.lantern);
     scene.add(this.sled.root);
@@ -214,7 +214,12 @@ class Game {
         break;
       case 'bump': this.audio.thud(e.impact / 9); this.puff(14 + e.impact * 10, 0.9); this.shake = Math.max(this.shake, e.impact * 0.045); break;
       case 'wall': this.audio.thud(e.impact / 5); this.shake = Math.max(this.shake, 0.4); this.puff(80, 1.7, e.side); break;
-      case 'snowman': this.snowmen.burst(e.index, this.flow); this.audio.snowman(clamp(e.speed / 18, 0.4, 1)); this.audio.bark(1.3, 0.28, 0.7); this.pack.excite(0.9); this.shake = Math.max(this.shake, 0.7); this.hud.toast('Snowman!'); break;
+      case 'snowman': {
+        this.beam.setFromMatrixColumn(this.sled.root.matrixWorld, 0).setY(0).normalize();
+        this.snowmen.burst(e.index, this.flow, { x: this.beam.x * e.side, z: this.beam.z * e.side, bite: e.bite, speed: e.speed });
+        this.audio.snowman(clamp(e.speed / 18, 0.4, 1) * (0.55 + 0.45 * e.bite)); this.audio.bark(1.3, 0.28, 0.7); this.pack.excite(0.5 + 0.4 * e.bite); this.shake = Math.max(this.shake, 0.3 + 0.4 * e.bite); this.hud.toast(e.bite < 0.8 ? 'Clipped one!' : 'Snowman!'); break;
+      }
+      case 'brush': this.beam.setFromMatrixColumn(this.sled.root.matrixWorld, 0).setY(0).normalize(); this.snowmen.brush(e.index, e.side, this.beam, this.flow); this.audio.snap(); break;
       case 'boost': this.audio.whoosh(); this.audio.packBark(); this.bark = 1.6; this.pack.excite(1.2); this.hud.toast('WOOF!', 'warm'); this.puff(130, 2); break;
       case 'wobble': this.audio.wobble(); this.hud.toast('Whoa, pups!'); this.puff(240, 2.4); this.shake = 0.6; break;
       case 'finish': {
@@ -228,7 +233,7 @@ class Game {
   }
 
   private white = new THREE.Color(0.62, 0.74, 0.95);
-  private v = new THREE.Vector3();
+  private v = new THREE.Vector3(); private beam = new THREE.Vector3();
   /** Burst of loose snow around the runners. */
   private puff(n: number, power: number, side = 0) {
     const o = this.sled.root.position, th = this.track.heading(this.sim.s), f = this.sim.v * 0.55;

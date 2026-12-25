@@ -36,10 +36,12 @@ export const CHALLENGE = {
   caneCost: 13.5,
   landCost: 21,
   crookedSlip: 0.85,   // sideways slide that makes a landing crooked
-  snowmanGap: 78,      // average metres between snowmen
-  snowmanClear: 1.65,  // closest one may stand to the racing line
-  snowmanDrag: 0.2,    // share of speed lost ploughing through one
-  snowmanCost: 9,      // stability
+  snowmanGap: 36,      // average metres between snowmen
+  snowmanClear: 1.3,   // closest most may stand to the racing line; contact is at 1.12
+  snowmanBlock: 0.4,   // share that stand right on the line, where there is room to swerve
+  snowmanDrag: 0.2,    // share of speed lost ploughing straight through one; a graze costs less
+  snowmanCost: 9,      // stability, likewise
+  snowmanKick: 2.6,    // sideways shove from a glancing blow, m/s
 };
 
 export const COLORS = {

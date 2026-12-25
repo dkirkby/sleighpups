@@ -1,5 +1,5 @@
 import { PHYS } from '../src/config';
-import { SledInput, SledPhysics } from '../src/physics/SledPhysics';
+import { dodge, SledInput, SledPhysics } from '../src/physics/SledPhysics';
 import type { Track } from '../src/track/TrackSpline';
 import { mulberry32 } from '../src/utils';
 
@@ -12,7 +12,7 @@ export function humanRun(track: Track, seed: number) {
   const gauss = () => Math.sqrt(-2 * Math.log(rnd() + 1e-9)) * Math.cos(6.283 * rnd());
   const targets = [...track.arches, ...track.gates].map((t) => ({ s: t.s, lat: t.lat, err: gauss() * 0.75 })).sort((a, b) => a.s - b.s);
   const lag = Math.round(0.23 / PHYS.dt), past: { lat: number; latV: number }[] = [];
-  const out = { lights: 0, gates: 0, canes: 0, walls: 0, crooked: 0, wobbles: 0, snowmen: 0, lost: 0, time: 0 };
+  const out = { lights: 0, gates: 0, canes: 0, walls: 0, crooked: 0, wobbles: 0, snowmen: 0, clipped: 0, brushed: 0, lost: 0, time: 0 };
   let steer = 0, hold = 0;
   p.launch();
   while (!p.finished && p.time < 400) {
@@ -22,7 +22,8 @@ export function humanRun(track: Track, seed: number) {
       const t = targets.find((q) => q.s > p.s + 2), seen = past[0];
       const eta = t ? (t.s - p.s) / p.v : 9;
       // Attends to the next target once it is about two seconds out, else drifts to the middle.
-      const want = t && eta < 2.1 ? t.lat + t.err : 0, e = want - (seen.lat + seen.latV * 0.5);
+      // Steers round snowmen, but sees them late and leaves too little room.
+      const want = dodge(p, t && eta < 2.1 ? t.lat + t.err : 0, 0.85, 1.2 + (hold % 3) * 0.12), e = want - (seen.lat + seen.latV * 0.5);
       steer = e > 0.55 ? 1 : e < -0.55 ? -1 : 0;
     }
     const was = p.stability, input: SledInput = { steer, boost: p.boost >= 100 };
@@ -30,7 +31,8 @@ export function humanRun(track: Track, seed: number) {
     out.lost += Math.max(0, was - p.stability);
     for (const e of p.events) {
       if (e.type === 'gate') { if (e.hit) out.gates++; if (e.cane) out.canes++; }
-      if (e.type === 'snowman') out.snowmen++;
+      if (e.type === 'snowman') { out.snowmen++; if (e.bite < 0.8) out.clipped++; }
+      if (e.type === 'brush') out.brushed++;
       if (e.type === 'wall') out.walls++;
       if (e.type === 'land' && e.crooked) out.crooked++;
       if (e.type === 'wobble') out.wobbles++;

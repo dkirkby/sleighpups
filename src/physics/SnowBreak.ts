@@ -5,6 +5,20 @@ export const BALLS = [{ y: 0.47, r: 0.56 }, { y: 1.2, r: 0.41 }, { y: 1.74, r: 0
 /** Things a snowman wears, thrown clear when it goes. */
 export const EXTRAS = ['hat', 'nose', 'arm', 'arm', 'scarf'] as const;
 export const COALS = 9;
+/** First `kind` used for big fragments: `FRAG + variant * 16 + piece`. */
+export const FRAG = 20;
+export interface Piece { ball: number; x: number; y: number; z: number; r: number }
+/** Ways a snowman can crack: seeds whose nearest-neighbour regions are the pieces. The head comes off whole. */
+export const CRACKS: Piece[][] = [0, 1, 2].map((v) => {
+  const rnd = mulberry32(70 + v), out: Piece[] = [];
+  BALLS.forEach((b, ball) => {
+    const n = [4, 3, 1][ball]; if (n === 1) { out.push({ ball, x: 0, y: b.y, z: 0, r: b.r }); return; }
+    const spin = rnd() * 6.28; for (let i = 0; i < n; i++) { const a = spin + (i / n) * 6.283 + (rnd() - 0.5) * 0.5, d = b.r * (0.46 + rnd() * 0.1), u = (rnd() - 0.5) * 0.9; out.push({ ball, x: Math.cos(a) * d * Math.sqrt(1 - u * u), y: b.y + u * d, z: Math.sin(a) * d * Math.sqrt(1 - u * u), r: b.r * Math.cbrt(1 / n) }); }
+  });
+  return out;
+});
+/** The blow that breaks a snowman: `x,z` points from the sled to the snowman, across the sled's path. */
+export interface Blow { x: number; z: number; bite: number; speed: number }
 
 /** The sled as seen by flying snow: a box with a ploughing prow, in its own right/up/back axes. */
 export interface Ram {
@@ -29,7 +43,7 @@ export class SnowBreak {
   /** 0 unused, 1 moving, 2 at rest. */
   readonly state: Uint8Array;
   /** -1 for a lump of snow, else an index into the snowman's belongings (see `EXTRAS`, then coals). */
-  readonly kind: Int8Array; readonly owner: Int16Array;
+  readonly kind: Int8Array; private shed: Uint8Array; readonly owner: Int16Array;
   bonds: { a: number; b: number; len: number }[] = [];
   /** Loose powder shaken out by breaking and landing. */
   onPowder: (x: number, y: number, z: number, vx: number, vy: number, vz: number, amount: number) => void = () => {};
@@ -38,7 +52,7 @@ export class SnowBreak {
 
   constructor(readonly max: number, private ground: (x: number, z: number) => number) {
     this.p = new Float32Array(max * 3); this.v = new Float32Array(max * 3); this.w = new Float32Array(max * 3); this.was = new Float32Array(max * 3); this.q = new Float32Array(max * 4);
-    this.r = new Float32Array(max); this.state = new Uint8Array(max); this.kind = new Int8Array(max).fill(-1); this.owner = new Int16Array(max);
+    this.r = new Float32Array(max); this.state = new Uint8Array(max); this.kind = new Int8Array(max).fill(-1); this.owner = new Int16Array(max); this.shed = new Uint8Array(max);
     this.still = new Float32Array(max); this.floor = new Float32Array(max); this.bounce = new Float32Array(max);
   }
   clear() { this.state.fill(0); this.bonds = []; this.head = 0; }
@@ -49,20 +63,37 @@ export class SnowBreak {
     // The pool is a ring: a recycled lump must first let go of its old neighbours.
     if (this.state[i]) this.bonds = this.bonds.filter((b) => b.a !== i && b.b !== i);
     this.p.set([x, y, z], i * 3); this.v.fill(0, i * 3, i * 3 + 3); this.w.fill(0, i * 3, i * 3 + 3); this.r[i] = r; this.kind[i] = kind; this.owner[i] = owner;
-    this.state[i] = 1; this.still[i] = 0; this.floor[i] = this.ground(x, z); this.bounce[i] = rnd();
+    this.state[i] = 1; this.still[i] = 0; this.floor[i] = this.ground(x, z); this.bounce[i] = rnd(); this.shed[i] = 0;
     if (kind < 0) { let a = rnd() - 0.5, b = rnd() - 0.5, c = rnd() - 0.5, d = rnd() - 0.5; const l = Math.hypot(a, b, c, d) || 1; a /= l; b /= l; c /= l; d /= l; this.q.set([a, b, c, d], i * 4); } else this.q.set([0, 0, 0, 1], i * 4);
     return i;
   }
 
-  /** Replace an intact snowman, standing at x,y,z and turned by `yaw`, with the lumps it is made of. */
-  shatter(x: number, y: number, z: number, yaw: number, owner: number) {
+  /**
+   * Replace an intact snowman, standing at x,y,z and turned by `yaw`, with what it breaks into. Whatever
+   * the sled's width passes through is crushed to lumps. What it only catches the edge of cracks into a
+   * few big pieces, knocked away sideways. A square hit crushes the lot.
+   */
+  shatter(x: number, y: number, z: number, yaw: number, owner: number, blow: Blow = { x: 1, z: 0, bite: 1, speed: 18 }, lost: readonly boolean[] = []) {
     const rnd = this.rnd, c = Math.cos(yaw), s = Math.sin(yaw), first = this.head, ids: number[] = [];
     const put = (lx: number, ly: number, lz: number, r: number, kind = -1) => { const i = this.spawn(x + lx * c + lz * s, y + ly, z - lx * s + lz * c, r, kind, owner); ids.push(i); return i; };
+    // The blow in the snowman's own frame. Its middle is `off` metres from the sled's centreline.
+    const bx = blow.x * c - blow.z * s, bz = blow.x * s + blow.z * c, off = blow.bite >= 0.8 ? 0 : HALF + BALLS[0].r * (1 - 0.95 * blow.bite), v = owner % CRACKS.length;
+    const cracks = CRACKS[v], crushed = cracks.map((q) => blow.bite >= 0.8 || (q.ball === 0 && off + q.x * bx + q.z * bz < HALF + 0.03)), whole: number[] = [];
+    cracks.forEach((q, n) => {
+      if (crushed[n]) return;
+      const i = put(q.x, q.y, q.z, q.r, FRAG + v * 16 + n), j = i * 3; whole.push(i);
+      // The shock is strongest low down on the struck side, so the top is left behind and topples.
+      const near = clamp(1 - (q.x * bx + q.z * bz) / (BALLS[0].r * 1.6), 0.45, 1.4), low = [1, 0.62, 0.36][q.ball], push = blow.speed * (0.24 + 0.27 * blow.bite) * near * low * (0.85 + rnd() * 0.3);
+      this.v[j] = blow.x * push; this.v[j + 1] = push * (0.16 + rnd() * 0.22); this.v[j + 2] = blow.z * push;
+      this.w[j] = blow.z * push * 0.9 + (rnd() - 0.5) * 2; this.w[j + 1] = (rnd() - 0.5) * 5; this.w[j + 2] = -blow.x * push * 0.9 + (rnd() - 0.5) * 2;
+    });
+    const spoiled = (k: number, lx: number, ly: number, lz: number) => { let n = -1, d = 9; cracks.forEach((q, i) => { const e = Math.hypot(q.x - lx, q.y - ly, q.z - lz); if (q.ball === k && e < d) { d = e; n = i; } }); return crushed[n]; };
     for (const [k, b] of BALLS.entries()) {
+      if (cracks.every((q, i) => q.ball !== k || !crushed[i])) continue;
       const mine: number[] = [], shells = k === 2 ? [[0.8, 36], [0.38, 8]] : [[0.84, k ? 56 : 84], [0.5, k ? 20 : 34]];
       for (const [f, n] of shells) for (let i = 0; i < n; i++) {
         const u = 1 - (2 * (i + 0.5)) / n, a = i * 2.39996, h = Math.sqrt(1 - u * u), d = b.r * f * (0.96 + rnd() * 0.08);
-        const ly = Math.max(0.06, b.y + u * d); mine.push(put(Math.cos(a) * h * d, ly, Math.sin(a) * h * d, b.r * (0.1 + rnd() ** 1.5 * 0.11)));
+        const ly = Math.max(0.06, b.y + u * d); if (!spoiled(k, Math.cos(a) * h * d, ly, Math.sin(a) * h * d)) continue; mine.push(put(Math.cos(a) * h * d, ly, Math.sin(a) * h * d, b.r * (0.1 + rnd() ** 1.5 * 0.11)));
       }
       const reach = b.r * 0.5, p = this.p;
       for (let i = 0; i < mine.length; i++) for (let j = i + 1; j < mine.length; j++) {
@@ -70,14 +101,22 @@ export class SnowBreak {
         if (len < reach && rnd() < 0.8) this.bonds.push({ a: mine[i], b: mine[j], len });
       }
     }
+    // Powder and crumbs from the cracks themselves.
+    if (whole.length) for (let i = 0; i < 16; i++) { const a = rnd() * 6.28, b = BALLS[i % 3], j = put(Math.cos(a) * b.r * 0.8, b.y + (rnd() - 0.5) * b.r, Math.sin(a) * b.r * 0.8, 0.02 + rnd() ** 2 * 0.05) * 3, k = 1 + rnd() * 3; this.v[j] = blow.x * k * 1.5 + (rnd() - 0.5) * 3; this.v[j + 1] = rnd() * 3; this.v[j + 2] = blow.z * k * 1.5 + (rnd() - 0.5) * 3; }
     const [, torso, face] = BALLS;
     put(0, face.y + 0.42, 0, 0.13, 0); put(0, face.y - 0.01, face.r + 0.12, 0.045, 1);
-    for (const sd of [-1, 1]) put(sd * (torso.r + 0.26), torso.y + 0.2, 0, 0.05, sd < 0 ? 2 : 3);
+    for (const [k, sd] of [-1, 1].entries()) if (!lost[k]) put(sd * (torso.r + 0.26), torso.y + 0.2, 0, 0.05, sd < 0 ? 2 : 3);
     put(0, face.y - 0.27, 0, 0.12, 4);
     for (let i = 0; i < COALS; i++) { const at = coalAt(i); put(at[0], at[1], at[2], 0.03, 5 + i); }
     for (const i of ids) if (this.kind[i] >= 0) { const h = yaw / 2; this.q.set([0, Math.sin(h), 0, Math.cos(h)], i * 4); }
     return first;
   }
+
+  /** Send a single belonging flying. */
+  loose(x: number, y: number, z: number, kind: number, owner: number, vx: number, vy: number, vz: number) {
+    const i = this.spawn(x, y, z, 0.05, kind, owner) * 3; this.v.set([vx, vy, vz], i); this.w.set([(this.rnd() - 0.5) * 16, (this.rnd() - 0.5) * 16, (this.rnd() - 0.5) * 16], i);
+  }
+  has(owner: number, kind: number) { for (let i = 0; i < this.max; i++) if (this.state[i] && this.owner[i] === owner && this.kind[i] === kind) return true; return false; }
 
   step(h: number, ram: Ram | null) {
     const { p, v, r, was, state } = this, live: number[] = []; this.tick++;
@@ -103,12 +142,13 @@ export class SnowBreak {
       }
       this.bonds.length = keep;
     }
-    // Lumps cannot overlap. A coarse sort along z keeps this cheap.
+    // Lumps cannot overlap. Big pieces start out fitted together, so for them only the core counts. A coarse sort along z keeps this cheap.
     live.sort((a, b) => p[a * 3 + 2] - p[b * 3 + 2]);
     for (let m = 0; m < live.length; m++) for (let n = m + 1; n < live.length; n++) {
-      const a = live[m], b = live[n], A = a * 3, B = b * 3, dz = p[B + 2] - p[A + 2]; if (dz > 0.3) break;
-      const R = (r[a] + r[b]) * 0.92, dx = p[B] - p[A], dy = p[B + 1] - p[A + 1], d2 = dx * dx + dy * dy + dz * dz; if (d2 >= R * R || d2 < 1e-9) continue;
-      const d = Math.sqrt(d2), f = Math.min(0.02, (R - d) * 0.32) / d; p[A] -= dx * f; p[A + 1] -= dy * f; p[A + 2] -= dz * f; p[B] += dx * f; p[B + 1] += dy * f; p[B + 2] += dz * f;
+      const a = live[m], b = live[n], A = a * 3, B = b * 3, dz = p[B + 2] - p[A + 2]; if (dz > 0.62) break;
+      const R = (this.core(a) + this.core(b)) * 0.92, dx = p[B] - p[A], dy = p[B + 1] - p[A + 1], d2 = dx * dx + dy * dy + dz * dz; if (d2 >= R * R || d2 < 1e-9) continue;
+      const d = Math.sqrt(d2), f = Math.min(0.02, (R - d) * 0.32) / d, ma = r[a] ** 3, mb = r[b] ** 3, A2 = (2 * f * mb) / (ma + mb), B2 = (2 * f * ma) / (ma + mb);
+      p[A] -= dx * A2; p[A + 1] -= dy * A2; p[A + 2] -= dz * A2; p[B] += dx * B2; p[B + 1] += dy * B2; p[B + 2] += dz * B2;
     }
     for (const i of live) {
       const j = i * 3; for (let k = 0; k < 3; k++) v[j + k] = (p[j + k] - was[j + k]) / h;
@@ -119,6 +159,7 @@ export class SnowBreak {
     }
   }
 
+  private core(i: number) { return this.kind[i] >= FRAG ? this.r[i] * 0.62 : this.r[i]; }
   /** Push a lump out of a solid along n (unit), moving at u, with a dull inelastic knock. */
   private knock(i: number, nx: number, ny: number, nz: number, depth: number, u: [number, number, number], grip: number) {
     const { p, v, w } = this, j = i * 3, out = Math.min(depth, 0.1);
@@ -126,7 +167,7 @@ export class SnowBreak {
     const rx = v[j] - u[0], ry = v[j + 1] - u[1], rz = v[j + 2] - u[2], vn = rx * nx + ry * ny + rz * nz; if (vn >= 0) return;
     v[j] = u[0] + (rx - 1.12 * vn * nx) * (1 - grip); v[j + 1] = u[1] + (ry - 1.12 * vn * ny) * (1 - grip); v[j + 2] = u[2] + (rz - 1.12 * vn * nz) * (1 - grip);
     v[j + 1] = Math.min(v[j + 1], u[1] + 7.5); // loose snow soaks up the rest
-    if (vn < -2) { const k = Math.min(14, -vn) * 0.9; for (let a = 0; a < 3; a++) w[j + a] = (this.rnd() - 0.5) * 2 * k; if (vn < -6 && this.rnd() < 0.3) this.onPowder(p[j], p[j + 1], p[j + 2], v[j], v[j + 1], v[j + 2], 2); }
+    if (vn < -2) { const k = Math.min(14, -vn) * 0.9 * Math.min(1, 0.12 / this.r[i]); for (let a = 0; a < 3; a++) w[j + a] = (this.rnd() - 0.5) * 2 * k; if (vn < -6 && this.rnd() < 0.3) this.onPowder(p[j], p[j + 1], p[j + 2], v[j], v[j + 1], v[j + 2], 2); }
   }
   private shove(i: number, m: Ram) {
     const { p, r } = this, j = i * 3, dx = p[j] - m.x, dy = p[j + 1] - m.y, dz = p[j + 2] - m.z, R = r[i];
@@ -150,11 +191,16 @@ export class SnowBreak {
   }
   private land(i: number, h: number) {
     const { p, v, r, w } = this, j = i * 3; if ((i + this.tick) % 4 === 0) this.floor[i] = this.ground(p[j], p[j + 2]);
-    const g = this.floor[i] + r[i] * 0.62; if (p[j + 1] > g) { this.still[i] = 0; return; }
+    const big = this.kind[i] >= FRAG, g = this.floor[i] + r[i] * (big ? 0.78 : 0.62); if (p[j + 1] > g) { this.still[i] = 0; return; }
     p[j + 1] = g; const hit = -v[j + 1], roll = Math.hypot(v[j], v[j + 2]);
     if (hit > 0) v[j + 1] = hit > 1.2 ? hit * (this.kind[i] < 0 ? 0.1 : 0.28) : 0;
     const slow = roll > 1e-5 ? Math.max(0, 1 - (0.45 * Math.max(0, hit) * 0.6 + 4.6 * h) / roll) : 0; v[j] *= slow; v[j + 2] *= slow;
     w[j] = v[j + 2] / r[i]; w[j + 1] *= 0.9; w[j + 2] = -v[j] / r[i]; // rolling
+    // A big piece keeps its shape but sheds crumbs where it lands.
+    if (big && hit > 1.6 && this.shed[i] < 3) {
+      this.shed[i]++; this.onPowder(p[j], p[j + 1] - r[i] * 0.5, p[j + 2], v[j], 1, v[j + 2], 5);
+      for (let k = 0; k < 4; k++) { const a = this.rnd() * 6.28, c = this.spawn(p[j] + Math.cos(a) * r[i] * 0.8, p[j + 1] - r[i] * 0.4, p[j + 2] + Math.sin(a) * r[i] * 0.8, 0.025 + this.rnd() ** 2 * 0.06, -1, this.owner[i]) * 3; v[c] = v[j] * 0.7 + Math.cos(a) * hit * 0.4; v[c + 1] = this.rnd() * hit * 0.5; v[c + 2] = v[j + 2] * 0.7 + Math.sin(a) * hit * 0.4; }
+    }
     if (this.kind[i] < 0 && hit > 2.4 && r[i] > 0.05 && this.rnd() < 0.55) {
       const R = r[i]; r[i] = R * 0.76; this.onPowder(p[j], p[j + 1], p[j + 2], v[j], 0.8, v[j + 2], 2);
       for (let k = R > 0.075 ? 2 : 1; k > 0; k--) { const c = this.spawn(p[j] + (this.rnd() - 0.5) * R, p[j + 1] + R * 0.5, p[j + 2] + (this.rnd() - 0.5) * R, R * (0.4 + this.rnd() * 0.22), -1, this.owner[i]) * 3; v[c] = v[j] * 0.8 + (this.rnd() - 0.5) * hit * 0.8; v[c + 1] = this.rnd() * hit * 0.35; v[c + 2] = v[j + 2] * 0.8 + (this.rnd() - 0.5) * hit * 0.8; }

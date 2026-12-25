@@ -34,7 +34,7 @@ Every push to `main` is tested, built and published to GitHub Pages by `.github/
 Light arches charge the boost and light up the count (45 in all). Slalom gates add a little more.
 Whipping from side to side, hitting the fence or landing sideways costs stability. Run out and the sled wobbles and slows, but it always recovers.
 
-Snowmen stand beside the racing line, in new places every ride. Hitting one costs about a fifth of your speed and some stability, or you can jump clean over it.
+About 40 snowmen crowd the racing line, in new places every ride, and some stand right on it. A square hit bursts one into lumps and costs about a fifth of your speed plus some stability. A glancing blow costs less, cracks it into a few big pieces that fly off sideways, and shoves the sled the other way. A near miss may take an arm off. You can also jump clean over them.
 
 The pups swap seats every time you restart. Great horned owls drop by to fly alongside; they never touch the sled and cannot affect the run.
 
@@ -55,8 +55,8 @@ The edited clips keep the same licences. Details are in `src/assets/owls/CREDITS
 
 - **Difficulty:** `CHALLENGE` in `src/config.ts` (arch and gate widths, weaving, penalties, how many snowmen and how close), plus `stabilityRegen` and `boostPerArch` in `PHYS`. `tests/difficulty.test.ts` prints how a simulated casual player does.
 - **Scarves and light strings:** `CLOTH` in `src/config.ts`; scarf colours are in the `DOGS` table.
-- **Owls:** flight paths are in `src/entities/owlPaths.ts`. A test keeps them clear of the dogs, camera and arches.
-- **Snowmen:** how they break apart is in `src/physics/SnowBreak.ts`: a few hundred lumps of snow held by weak bonds that the sled ploughs through.
+- **Owls:** the bird itself, feather by feather, is in `src/entities/Owl.ts`; flight paths are in `src/entities/owlPaths.ts`. A test keeps them clear of the dogs, camera and arches.
+- **Snowmen:** how they break apart is in `src/physics/SnowBreak.ts`: a few hundred lumps of snow held by weak bonds that the sled ploughs through, or a few big fragments when it is only clipped. How many there are and how close they stand is `snowmanGap`, `snowmanClear` and `snowmanBlock` in `src/config.ts`.
 - **Northern lights and pines:** `src/track/Aurora.ts` and `src/track/Pines.ts`.
 
 Speeds, jumps, bends, moguls and gates are all in `src/config.ts`. Dog bounciness is in `src/physics/DogPhysics.ts`; their looks are the `DOGS` table in `src/entities/DogFactory.ts`.

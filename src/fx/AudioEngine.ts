@@ -114,6 +114,8 @@ export class AudioEngine {
     this.hit(t, 'bandpass', 900, 0.22 * v, 0.06, 3); this.hit(t + 0.01, 'highpass', 2600, 0.12 * v, 0.22);
     this.jingle(0.05 * v + 0.02);
   }
+  /** A twig arm snapping off. */
+  snap() { if (!this.ctx) return; const t = this.ctx.currentTime; this.hit(t, 'bandpass', 2600, 0.5, 0.03, 1.5); this.hit(t + 0.025, 'bandpass', 1500, 0.35, 0.05, 1.5); this.hit(t + 0.04, 'lowpass', 600, 0.2, 0.12); }
   /** Packed snow giving way: a soft heavy thump, a burst of crunching grains, then bits pattering down. */
   snowman(k: number) {
     k *= 0.62;
