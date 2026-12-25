@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RAMPS, SIGNS, TRACK } from '../config';
-import { trodden } from '../entities/striderGait';
+import { trodden } from '../entities/walkerGait';
 import { signTexture, woodTexture } from '../fx/textures';
 import type { Quality } from '../quality';
 import { mulberry32, noise2, smoothstep } from '../utils';
@@ -62,7 +62,7 @@ export class Props {
       const k = (0.62 + rnd() ** 1.6 * 0.85) * (Math.abs(u) < 17 ? 0.85 : 1);
       const m = xform(x, t.y - 0.25, z, rnd() * 6.28, k, k * (0.9 + rnd() * 0.3), k, (rnd() - 0.5) * 0.06, (rnd() - 0.5) * 0.06);
       const b = 0.82 + rnd() * 0.3; tint.setRGB(b, b, b);
-      placed++; if (trodden(track, x, z)) continue; // the striders keep their own paths clear
+      placed++; if (trodden(track, x, z)) continue; // the walkers keep their own paths clear
       wood.add(Math.abs(u) > 85 ? 0 : Math.floor(rnd() * 3), m, tint);
     }
     wood.build(scene); this.woods.push({ set: wood, near: 135, away: 60 });

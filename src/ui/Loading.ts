@@ -7,6 +7,7 @@ const STAGES = {
   village: ['Lighting the village fires', 150],
   pups: ['Brushing the pups', 1700],
   snowmen: ['Rolling the snowmen', 640],
+  walkers: ['Winding up the walkers', 60],
   owls: ['Waking the owls', 370],
   shaders: ['Waxing the runners', 900],
   frame: ['Everybody aboard', 500],

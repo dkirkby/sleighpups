@@ -9,7 +9,7 @@ import { buildKennel, Dog, DOGS, scarfTexture } from './entities/DogFactory';
 import { Owls } from './entities/Owls';
 import { PineCones } from './entities/PineCones';
 import { Snowmen } from './entities/Snowmen';
-import { Striders } from './entities/Striders';
+import { loadWalker, Walkers } from './entities/Walkers';
 import { DECK, RUNNER_X, Sled } from './entities/SledFactory';
 import { AudioEngine } from './fx/AudioEngine';
 import { Fireworks } from './fx/Fireworks';
@@ -55,7 +55,7 @@ class Game {
   private flow = new THREE.Vector3(); private sledWas = new THREE.Vector3(); private slopeQ = new THREE.Quaternion();
   private owls!: Owls; private snowmen!: Snowmen; private cones!: PineCones;
   private fur = { uWind: { value: 0 }, uTime: { value: 0 } };
-  private lights!: Lights; private props!: Props; private village!: Village; private striders!: Striders; private detail!: Detail;
+  private lights!: Lights; private props!: Props; private village!: Village; private walkers?: Walkers; private detail!: Detail;
   private sky!: ReturnType<typeof buildSky>; private ambient = new THREE.HemisphereLight(0x7fa6e0, 0x8ea6cf, 1.15);
   private snowfall!: Snowfall; private spray = new Burst(2400, false, 1.3); private show = new Fireworks({ high: 42000, medium: 28000, low: 14000 }[this.q.name], { high: 1, medium: 0.75, low: 0.45 }[this.q.name], this.q.bloom);
   private lines = new SpeedLines(); private trail!: RunnerTrail;
@@ -86,7 +86,7 @@ class Game {
 
   /** Build the world a piece at a time, telling `stage` what comes next so the loading screen can keep up. */
   async build(stage: Stage) {
-    const { scene } = this;
+    const { scene } = this, walker = loadWalker(); // fetched while the rest is built
     await stage('sky');
     this.sky = buildSky(this.q.auroraSteps); scene.fog = new THREE.FogExp2(COLORS.fog, 0.0017);
     scene.fog.color.setRGB(0.15, 0.25, 0.42);
@@ -116,7 +116,7 @@ class Game {
     this.ropes.forEach((r) => scene.add(r.group));
     this.cones = new PineCones(this.track, scene, snowAt); this.cones.onKick = (at, hard) => this.audio.cone(at, hard);
     await stage('snowmen'); this.snowmen = new Snowmen(this.track, snowAt); this.snowmen.place(this.sim.snowmen); scene.add(this.snowmen.group);
-    this.striders = new Striders(this.track, scene); this.striders.onTread = (at, d) => { if (d < 320) this.audio.tread(at, d / 340); };
+    await stage('walkers'); const model = await walker; if (model) { this.walkers = new Walkers(this.track, scene, model); this.walkers.onTread = (at, d) => { if (d < 320) this.audio.tread(at, d / 340); }; }
     await stage('owls'); this.owls = new Owls(this.track, scene);
     this.owls.onHoot = (kind, at, volume, delay) => this.audio.hoot(kind, at, volume, delay);
     this.lantern.position.set(0, 1.75, -2.5); this.sled.root.add(this.lantern);
@@ -457,7 +457,7 @@ class Game {
     const o = this.sled.root.position, th = this.line.heading(p.s), texel = 68 / this.q.shadowSize * 4;
     const mx = Math.round((o.x + Math.sin(th) * 12) / texel) * texel, mz = Math.round((o.z - Math.cos(th) * 12) / texel) * texel, my = Math.round(o.y / texel) * texel;
     this.moon.target.position.set(mx, my, mz); this.moon.position.copy(this.moon.target.position).add(MOON);
-    this.lights.update(p.progress, dt); this.props.update(dt, p.line, { camera: this.camera, sled: this.moon.target.position, shadow: this.moon.shadow.camera, moon: MOON }); this.detail.update(this.camera.position); this.striders.update(this.t, dt, this.camera.position); this.village.update(this.camera.position, dt);
+    this.lights.update(p.progress, dt); this.props.update(dt, p.line, { camera: this.camera, sled: this.moon.target.position, shadow: this.moon.shadow.camera, moon: MOON }); this.detail.update(this.camera.position); this.walkers?.update(this.t, dt, this.camera.position, this.camera.getWorldDirection(this.v)); this.village.update(this.camera.position, dt);
     this.sky.position.copy(this.camera.position); this.sky.userData.time.value = this.t + 40;
     // The aurora breathes a little green into the light on the snow.
     const breath = 0.5 + 0.5 * Math.sin(this.t * 0.5) * Math.sin(this.t * 0.31 + 1); const { flash } = this.show, night = this.state === 'finished' ? smoothstep(0, 4, this.finishedFor) : 0; this.sky.userData.dim.value = night; this.sky.userData.flash.value.copy(flash); this.moon.intensity = 2.5 * (1 - 0.45 * night); this.ambient.intensity = 1.15 * (1 - 0.3 * night); this.ambient.color.setRGB(0.2 - breath * 0.05 + flash.r * 0.5, 0.37 + breath * 0.15 + flash.g * 0.5, 0.74 - breath * 0.08 + flash.b * 0.5);

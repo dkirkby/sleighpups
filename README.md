@@ -54,7 +54,7 @@ Add `?s=300` or `?s=670` to the address to start just above one.
 
 </details>
 
-Six drift striders wander the valley sides: old walking lodges on six stilted legs, taller than the pines, with lamps lit and the stove going. They keep well away from the piste, but you may hear their feet come down.
+Six giant walkers patrol the valley sides, taller than the pines, planting one great foot at a time. They keep well away from the piste, but you may hear their feet come down.
 
 Pine cones lie about under the trees and on the piste. They fly if you hit them and never slow you down.
 
@@ -79,6 +79,12 @@ Great horned owl recordings, edited (trimmed, mixed to mono, background noise re
 
 The edited clips keep the same licences. Details are in `src/assets/owls/CREDITS.md`.
 
+Walkers:
+
+"Imperial AT-AT Walker - Star Wars" (https://skfb.ly/6S86y) by Quiznos323 is licensed under CC Attribution-NonCommercial-ShareAlike (http://creativecommons.org/licenses/by-nc-sa/4.0/).
+
+The copy here is simplified and keeps the same licence, so neither it nor a game that includes it may be used commercially. Details are in `src/assets/walker/CREDITS.md`.
+
 ## Tuning
 
 - **Difficulty:** `CHALLENGE` in `src/config.ts` (arch and gate widths, weaving, penalties, how many snowmen and how close), plus `stabilityRegen` and `boostPerArch` in `PHYS`. `tests/difficulty.test.ts` prints how a simulated casual player does.
@@ -87,7 +93,7 @@ The edited clips keep the same licences. Details are in `src/assets/owls/CREDITS
 - **Village and tree:** `src/track/Village.ts` lays out the houses, church, stalls and lamps, `src/track/villageTextures.ts` paints the walls and windows, and `src/track/ChristmasTree.ts` dresses the tree.
 - **Fireworks:** `src/fx/Fireworks.ts`. `script` is the running order, `kinds` the shells and `INK` the colour of each name.
 - **Pine cones:** `src/entities/PineCones.ts`.
-- **Drift striders:** `BEATS` in `src/entities/striderGait.ts` says where each one walks and `GRAND` how big they are; their looks are in `src/entities/Striders.ts`. A test keeps them at least 25 m from the piste and the hidden routes, with their feet planted.
+- **Walkers:** `BEATS` in `src/entities/walkerGait.ts` says where each one walks and `GRAND` how big they are; `src/entities/Walkers.ts` draws them. A test keeps them at least 25 m from the piste and the hidden routes, with their feet planted.
 - **Falling snow:** `snow` in `src/quality.ts` is how many flakes; the wind and gusts are in `Snowfall` in `src/fx/Particles.ts`.
 - **Yelps:** every knock carries a `jolt`, the sudden change of speed it caused. `worstJolt` in `src/config.ts` is the one that gets the loudest yelp; the voice is `yelp` in `src/fx/AudioEngine.ts`.
 - **Snow surface:** `bumps` and `bumpKick` in `CHALLENGE` set the size of the small bumps and how hard they push; the look is `snowMaterial` in `src/track/TerrainBuilder.ts`.

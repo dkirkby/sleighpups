@@ -79,7 +79,7 @@ body[data-state=finished] .speed, body[data-state=finished] .progress, body[data
 
 @media (max-width: 640px) {
   #tools button { font-size: 12px; padding: .3em .75em; }
-  #title .credit { left: 16px; right: 16px; max-width: none; text-align: center; bottom: 6px; font-size: 10px; } #title .best { bottom: 38px; } #title .how { bottom: 66px; } #title #go { bottom: 134px; }
+  #title .credit { left: 16px; right: 16px; max-width: none; text-align: center; bottom: 6px; font-size: 10px; } #title .best { bottom: 70px; } #title .how { bottom: 98px; } #title #go { bottom: 166px; }
   .progress { width: auto; left: 128px; right: 16px; transform: none; top: calc(max(3vh, env(safe-area-inset-top)) + 42px); }
   .progress p { font-size: 12px; } #finished .card { padding: 24px 22px; } dl { gap: 18px; } dd { font-size: 17px; }
 }
