@@ -80,7 +80,9 @@ class Game {
   auto = params.has('auto');
   paused = false;
   /** The system has taken the graphics back, as phones do when short of memory; nothing can be drawn until it returns them. */
-  private lost = false; private diary = new Diary(params.has('debug'));
+  private lost = false;
+  /** Out of sight since the last frame, when browsers stop drawing: a long gap then is no stall. */
+  private away = false; private diary = new Diary(params.has('debug'));
 
   constructor() {
     const canvas = document.getElementById('view') as HTMLCanvasElement;
@@ -142,7 +144,7 @@ class Game {
     this.hud.onStart = () => this.start(); this.hud.onRestart = () => this.restart(); this.hud.onPause = () => this.pause(!this.paused); this.hud.onMute = () => { this.audio.unlock(); return this.audio.toggleMute(); };
     this.setupComposer();
     addEventListener('resize', () => { this.resize(); if (this.paused && !this.lost) this.render(); }); this.resize();
-    document.addEventListener('visibilitychange', () => { if (document.hidden) this.pause(true); });
+    document.addEventListener('visibilitychange', () => { if (document.hidden) { this.pause(true); this.away = true; } });
     this.poseSled(0);
     // Shaders depend on where they draw to, so warm them up aimed at the same buffer the game will use.
     await stage('shaders'); if (this.composer) this.renderer.setRenderTarget(this.composer.readBuffer);
@@ -524,9 +526,9 @@ class Game {
 
   private loop = (now: number) => {
     requestAnimationFrame(this.loop);
-    const raw = (now - this.last) / 1000; this.last = now;
+    const raw = (now - this.last) / 1000, away = this.away; this.last = now; this.away = document.hidden;
     if (this.paused || this.lost) return;
-    if (raw > 0.3 && raw < 60 && !document.hidden) this.diary.note(`stalled ${Math.round(raw * 1000)} ms, ${this.where()}`);
+    if (raw > 0.3 && !away && !document.hidden) this.diary.note(`stalled ${Math.round(raw * 1000)} ms, ${this.where()}`);
     this.tick(clamp(raw, 0, 0.05)); this.render(); this.watchFrames(raw);
   };
 
