@@ -3,12 +3,17 @@ import { CAROLS, mouths } from '../fx/carols';
 import { clamp, lerp, mulberry32, noise2, smoothstep } from '../utils';
 import { Kit } from '../track/Kit';
 
-/** Colours of the flag: blue blazers and slacks, white shirts, red ties and carol books. */
-const BLUE = 0x0b3472, RED = 0xb31942, WHITE = 0xf6f4ef;
-/** Two rows of ten, the taller boys behind. Heights are in metres. */
-export const ROWS = [{ count: 10, z: 0, tall: [1.2, 1.33] }, { count: 10, z: -0.62, tall: [1.5, 1.66] }];
-/** Where they stand, from the foot of the tree: just past where the sled comes to rest, and off to one side. */
-export const STAND = { x: -3.95, z: 34.6, gap: 0.54, turn: 0.1 };
+/** Red blazers, white shirts, navy ties and black trousers. */
+const RED = 0xb4101c, BLACK = 0x0d0d11, WHITE = 0xf6f4ef;
+/**
+ * The dogs set the scale. A 45 lb poodle sits about 0.92 m tall to the top of its topknot, and ours sit 1.64, so
+ * everything beside them is this much larger than life.
+ */
+export const LIFE = 1.78;
+/** Two rows of ten boys of 9 to 13, the taller ones behind. Heights and spacing are in real metres, before `LIFE`. */
+export const ROWS = [{ count: 10, z: 0, tall: [1.3, 1.42] }, { count: 10, z: -0.62, tall: [1.5, 1.63] }];
+/** Where they stand, from the foot of the tree: under its lights, well beyond where the sled comes to rest. */
+export const STAND = { x: -2.2, z: 23, gap: 0.54, turn: 0.04 };
 const TALL = 1.45; // height the model is made at
 
 const at = (x: number, y: number, z: number, sx = 1, sy = sx, sz = sx, rx = 0, ry = 0, rz = 0) => new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new THREE.Vector3(sx, sy, sz));
@@ -19,17 +24,18 @@ const BALL = new THREE.SphereGeometry(1, 9, 6), TUBE = new THREE.CylinderGeometr
 
 /** Blazer from hem to collar, all the way round with the front in the middle: lapels, shirt, tie, buttons and a crest. */
 function clothTexture() {
-  const el = document.createElement('canvas'); el.width = 1024; el.height = 512; const c = el.getContext('2d')!, X = 384, rnd = mulberry32(4), blue = '#' + BLUE.toString(16).padStart(6, '0');
-  c.fillStyle = '#fff'; c.fillRect(0, 0, 1024, 512); c.fillStyle = blue; c.fillRect(0, 0, 768, 512);
+  const el = document.createElement('canvas'); el.width = 1024; el.height = 512; const c = el.getContext('2d')!, X = 384, rnd = mulberry32(4), red = '#' + RED.toString(16).padStart(6, '0');
+  c.fillStyle = '#fff'; c.fillRect(0, 0, 1024, 512); c.fillStyle = red; c.fillRect(0, 0, 768, 512);
   for (let i = 0; i < 9000; i++) { c.fillStyle = rnd() < 0.5 ? 'rgba(255,255,255,.035)' : 'rgba(0,0,0,.06)'; c.fillRect(rnd() * 768, rnd() * 512, 2, 5); }
   const poly = (fill: string, ...p: number[]) => { c.fillStyle = fill; c.beginPath(); for (let i = 0; i < p.length; i += 2) c.lineTo(p[i], p[i + 1]); c.closePath(); c.fill(); };
   poly('#f6f4ef', X - 74, 0, X + 74, 0, X + 4, 262, X - 4, 262); // shirt
-  poly('#b31942', X - 13, 22, X + 13, 22, X + 19, 200, X, 262, X - 17, 200); poly('#8f1234', X - 19, 0, X + 19, 0, X + 12, 28, X - 12, 28); // tie and knot
-  for (const s of [-1, 1]) { poly('#0b3170', X + s * 74, 0, X + s * 128, 0, X + s * 138, 92, X + s * 104, 112, X + s * 122, 134, X + s * 6, 268); c.strokeStyle = 'rgba(190,215,255,.4)'; c.lineWidth = 3; c.beginPath(); c.moveTo(X + s * 138, 92); c.lineTo(X + s * 104, 112); c.lineTo(X + s * 122, 134); c.lineTo(X + s * 6, 268); c.stroke(); }
-  c.strokeStyle = 'rgba(0,8,30,.65)'; c.lineWidth = 4; c.beginPath(); c.moveTo(X + 5, 262); c.lineTo(X + 7, 440); c.quadraticCurveTo(X + 4, 490, X - 26, 512); c.stroke();
+  poly('#1b2f63', X - 13, 22, X + 13, 22, X + 19, 200, X, 262, X - 17, 200); poly('#131f47', X - 19, 0, X + 19, 0, X + 12, 28, X - 12, 28); // tie and knot
+  for (const s of [-1, 1]) { poly('#a50d18', X + s * 74, 0, X + s * 128, 0, X + s * 138, 92, X + s * 104, 112, X + s * 122, 134, X + s * 6, 268); c.strokeStyle = 'rgba(60,0,6,.6)'; c.lineWidth = 3; c.beginPath(); c.moveTo(X + s * 138, 92); c.lineTo(X + s * 104, 112); c.lineTo(X + s * 122, 134); c.lineTo(X + s * 6, 268); c.stroke(); }
+  c.strokeStyle = 'rgba(50,0,6,.65)'; c.lineWidth = 4; c.beginPath(); c.moveTo(X + 5, 262); c.lineTo(X + 7, 440); c.quadraticCurveTo(X + 4, 490, X - 26, 512); c.stroke();
   for (const y of [288, 372]) { c.fillStyle = '#f0c65a'; c.beginPath(); c.arc(X - 9, y, 10, 0, 7); c.fill(); c.fillStyle = '#fff2b8'; c.beginPath(); c.arc(X - 12, y - 3, 3.5, 0, 7); c.fill(); }
-  c.fillStyle = '#f0c65a'; c.beginPath(); c.moveTo(X + 142, 128); c.lineTo(X + 176, 128); c.lineTo(X + 174, 156); c.lineTo(X + 159, 172); c.lineTo(X + 144, 156); c.fill(); c.fillStyle = '#b31942'; c.beginPath(); c.arc(X + 159, 146, 9, 0, 7); c.fill(); // crest
-  c.strokeStyle = 'rgba(0,8,30,.5)'; c.lineWidth = 5; for (const s of [-1, 1]) c.strokeRect(X + s * 128 - 38, 372, 76, 10);
+  const shield = (k: number) => { c.beginPath(); c.moveTo(X + 162 - 22 * k, 160 - 26 * k); c.lineTo(X + 162 + 22 * k, 160 - 26 * k); c.lineTo(X + 162 + 21 * k, 160 + 6 * k); c.quadraticCurveTo(X + 162 + 14 * k, 160 + 24 * k, X + 162, 160 + 34 * k); c.quadraticCurveTo(X + 162 - 14 * k, 160 + 24 * k, X + 162 - 21 * k, 160 + 6 * k); c.closePath(); };
+  c.fillStyle = '#e8bf58'; shield(1.18); c.fill(); c.save(); shield(1); c.clip(); c.fillStyle = '#1b2f63'; c.fillRect(X + 130, 120, 64, 80); c.fillStyle = '#f6f4ef'; c.beginPath(); for (let i = 0; i < 10; i++) { const a = (i * Math.PI) / 5, q = i % 2 ? 7 : 17; c.lineTo(X + 162 + Math.sin(a) * q, 158 - Math.cos(a) * q); } c.fill(); c.restore(); // a crest of their own: one white star
+  c.strokeStyle = 'rgba(50,0,6,.5)'; c.lineWidth = 5; for (const s of [-1, 1]) c.strokeRect(X + s * 128 - 38, 372, 76, 10);
   const t = new THREE.CanvasTexture(el); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
 }
 
@@ -40,12 +46,11 @@ function clothes() {
   for (let j = 0; j <= n; j++) { const a = (j / n) * Math.PI * 2 - Math.PI; grid.push(rings.map(([y, w, d, f]) => new THREE.Vector3(Math.sign(Math.sin(a)) * Math.abs(Math.sin(a)) ** 0.86 * w, y, Math.cos(a) * d + f))); uv.push(rings.map(([y]) => [(j / n) * 0.75, (y - 0.6) / 0.585])); }
   skin(kit, grid, uv);
   for (const s of [-1, 1]) {
-    put(TUBE, limb([s * 0.083, 0.05, 0], [s * 0.086, 0.68, 0], 0.062), BLUE); put(BALL, at(s * 0.088, 0.035, 0.045, 0.05, 0.042, 0.115), 0x0c0b0d);
-    put(BALL, at(s * 0.17, 1.078, -0.002, 0.052, 0.05, 0.055), BLUE); put(TUBE, limb([s * 0.235, 0.86, 0.02], [s * 0.178, 1.08, 0], 0.041), BLUE); put(BALL, at(s * 0.236, 0.86, 0.022, 0.0445), BLUE);
-    put(TUBE, limb([s * 0.236, 0.86, 0.022], [s * 0.135, 0.925, 0.2], 0.037), BLUE); put(TUBE, limb([s * 0.138, 0.923, 0.195], [s * 0.128, 0.93, 0.214], 0.037), WHITE);
+    put(TUBE, limb([s * 0.083, 0.05, 0], [s * 0.086, 0.68, 0], 0.062), BLACK); put(BALL, at(s * 0.088, 0.035, 0.045, 0.05, 0.042, 0.115), 0x08080a);
+    // Arms hang easily at their sides.
+    put(BALL, at(s * 0.17, 1.078, -0.002, 0.052, 0.05, 0.055), RED); put(TUBE, limb([s * 0.214, 0.865, -0.012], [s * 0.178, 1.08, 0], 0.041), RED); put(BALL, at(s * 0.214, 0.865, -0.012, 0.0445), RED);
+    put(TUBE, limb([s * 0.222, 0.665, 0.03], [s * 0.214, 0.865, -0.012], 0.036), RED); put(TUBE, limb([s * 0.2225, 0.648, 0.033], [s * 0.222, 0.672, 0.029], 0.034), WHITE);
     put(CUBE, at(s * 0.036, 1.19, 0.052, 0.06, 0.034, 0.012, -0.5, s * 0.35, s * 0.5), WHITE); // collar points
-    // An open carol book: red covers towards us, white pages towards him.
-    put(CUBE, at(s * 0.083, 0.965, 0.272, 0.165, 0.215, 0.008, 0.5, -s * 0.28), RED); put(CUBE, at(s * 0.08, 0.971, 0.262, 0.152, 0.2, 0.012, 0.5, -s * 0.28), 0xfffbef);
   }
   put(TUBE, at(0, 1.188, -0.002, 0.056, 0.036, 0.054), WHITE);
   return kit;
@@ -75,7 +80,7 @@ function heads() {
   for (const s of [-1, 1]) { kit.geo(BALL, at(s * 0.083, 0.12, -0.006, 0.01, 0.025, 0.017, 0, s * 0.3), 0xffe2da); kit.geo(BALL, at(s * 0.043, 0.097, 0.064, 0.029, 0.022, 0.0125, 0, s * 0.5), 0xffddd4); } // ears, and cheeks pink with cold
   return kit;
 }
-function hands() { const kit = new Kit(); for (const s of [-1, 1]) { kit.geo(BALL, at(s * 0.117, 0.936, 0.232, 0.027, 0.036, 0.024, -0.5), 0xffffff); kit.geo(BALL, at(s * 0.098, 0.952, 0.247, 0.011, 0.028, 0.011, -0.5, 0, s * 0.6), 0xffffff); } return kit; }
+function hands() { const kit = new Kit(); for (const s of [-1, 1]) { kit.geo(BALL, at(s * 0.221, 0.61, 0.04, 0.02, 0.043, 0.03, -0.18), 0xffffff); kit.geo(BALL, at(s * 0.205, 0.618, 0.062, 0.01, 0.03, 0.011, -0.35, 0, s * 0.2), 0xffffff); } return kit; }
 function eyes() {
   const kit = new Kit(); for (const s of [-1, 1]) { kit.geo(BALL, at(s * 0.0315, 0.137, 0.0842, 0.0150, 0.0112, 0.0085, 0, s * 0.35), 0xf7f5f2); kit.geo(BALL, at(s * 0.031, 0.1365, 0.0902, 0.0078, 0.0086, 0.0042, 0, s * 0.3), 0x2c1b10); kit.geo(BALL, at(s * 0.031 - 0.0025, 0.1398, 0.0937, 0.0018), 0xffffff); }
   return kit;
@@ -105,11 +110,11 @@ interface Boy { x: number; y: number; z: number; ry: number; k: number; head: nu
 
 /** Everyone in his place, on a gentle curve. `ground` is the height of the snow. */
 export function lineUp(ground: (x: number, z: number) => number) {
-  const rnd = mulberry32(1776), { x, z, gap, turn } = STAND, cuts = [0, 0, 0], boys: Boy[] = [];
+  const rnd = mulberry32(1776), { x, z, turn } = STAND, gap = STAND.gap * LIFE, cuts = [0, 0, 0], boys: Boy[] = [];
   ROWS.forEach((row, r) => { for (let i = 0; i < row.count; i++) {
-    const off = (i - (row.count - 1) / 2 + (r ? 0.25 : -0.25)) * gap, bend = off * off * 0.045, px = x + off * Math.cos(turn) + (row.z + bend) * Math.sin(turn), pz = z - off * Math.sin(turn) + (row.z + bend) * Math.cos(turn), cut = [0, 1, 0, 2, 1][Math.floor(rnd() * 5)];
-    const tall = lerp(row.tall[0], row.tall[1], (0.5 + 0.5 * Math.sin(i * 2.4 + r * 2)) * 0.7 + rnd() * 0.3), k = tall / TALL;
-    boys.push({ x: px + (rnd() - 0.5) * 0.03, y: ground(px, pz) - 0.02, z: pz + (rnd() - 0.5) * 0.04, ry: turn - off * 0.07 + (rnd() - 0.5) * 0.08, k, head: k ** -0.4 * 1.1, seed: rnd() * 100, cut, slot: cuts[cut]++, bob: 0.7 + rnd() * 0.6 });
+    const off = (i - (row.count - 1) / 2 + (r ? 0.25 : -0.25)) * gap, deep = row.z * LIFE + off * off * 0.028, px = x + off * Math.cos(turn) + deep * Math.sin(turn), pz = z - off * Math.sin(turn) + deep * Math.cos(turn), cut = [0, 1, 0, 2, 1][Math.floor(rnd() * 5)];
+    const tall = lerp(row.tall[0], row.tall[1], (0.5 + 0.5 * Math.sin(i * 2.4 + r * 2)) * 0.7 + rnd() * 0.3), k = (tall * LIFE) / TALL;
+    boys.push({ x: px + (rnd() - 0.5) * 0.03, y: ground(px, pz) - 0.02, z: pz + (rnd() - 0.5) * 0.04, ry: turn - off * 0.045 + (rnd() - 0.5) * 0.08, k, head: (tall / TALL) ** -0.4 * 1.1, seed: rnd() * 100, cut, slot: cuts[cut]++, bob: 0.7 + rnd() * 0.6 });
   } });
   return boys;
 }
@@ -137,7 +142,7 @@ export class Choir {
   /** A storm lantern in the snow at each end of the front row. */
   private lanterns(ground: (x: number, z: number) => number, glow: boolean) {
     const iron = new Kit(), pane = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.075, 0.085, 0.19, 10), new THREE.MeshBasicMaterial({ color: new THREE.Color(2.6, 1.45, 0.5).multiplyScalar(glow ? 1 : 0.6) }), 3);
-    [-3.0, 0, 3.0].forEach((off, i) => { const x = STAND.x + off, z = STAND.z + 0.75 + off * off * 0.03 - off * STAND.turn, y = ground(x, z) - 0.02; pane.setMatrixAt(i, at(x, y + 0.17, z)); iron.geo(TUBE, at(x, y + 0.05, z, 0.11, 0.08, 0.11), 0x23282e); iron.geo(new THREE.ConeGeometry(1, 1, 10), at(x, y + 0.32, z, 0.12, 0.1, 0.12), 0x23282e); for (let k = 0; k < 4; k++) iron.geo(CUBE, at(x + Math.cos(k * 1.571) * 0.09, y + 0.17, z + Math.sin(k * 1.571) * 0.09, 0.012, 0.22, 0.012), 0x23282e); });
+    [-3.0, 0, 3.0].forEach((off, i) => { const x = STAND.x + off * LIFE, z = STAND.z + LIFE * (0.75 + off * off * 0.045 - off * STAND.turn), here = at(x, ground(x, z) - 0.02, z, LIFE), part = (m: THREE.Matrix4) => here.clone().multiply(m); pane.setMatrixAt(i, part(at(0, 0.17, 0))); iron.geo(TUBE, part(at(0, 0.05, 0, 0.11, 0.08, 0.11)), 0x23282e); iron.geo(new THREE.ConeGeometry(1, 1, 10), part(at(0, 0.32, 0, 0.12, 0.1, 0.12)), 0x23282e); for (let k = 0; k < 4; k++) iron.geo(CUBE, part(at(Math.cos(k * 1.571) * 0.09, 0.17, Math.sin(k * 1.571) * 0.09, 0.012, 0.22, 0.012)), 0x23282e); });
     this.group.add(pane, iron.build(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.4 })));
   }
 

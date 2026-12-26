@@ -60,7 +60,7 @@ export class Village {
     const row = (sd: number) => Array.from({ length: 6 }, (_, i) => this.lamp(sd * 10.8, 88 - i * 13));
     for (const sd of [-1, 1]) { const tops = row(sd); for (let i = 1; i < tops.length; i++) this.string(tops[i - 1], tops[i], 1.0, 17); }
     for (const deg of [186, 216, 247, 277, 307, 337]) { const a = (deg * Math.PI) / 180; this.lamp(Math.cos(a) * 19.5, Math.sin(a) * 18); }
-    this.presents(); this.pool(M(STAND.x, 0, STAND.z + 0.9), 4.6, 0.5, 0.012);
+    this.presents(); this.pool(M(STAND.x, 0, STAND.z + 1.4), 7.6, 0.5, 0.012);
 
     const wood = { roughness: 0.88, vertexColors: true }, sided = sidingTexture(), rough = stoneTexture(), smooth = plasterTexture();
     const big = [this.siding.build(new THREE.MeshStandardMaterial({ ...wood, map: sided.map, bumpMap: sided.bump, bumpScale: 2.2 })), this.plaster.build(new THREE.MeshStandardMaterial({ ...wood, map: smooth.map, bumpMap: smooth.bump, bumpScale: 1, roughness: 0.95 })),

@@ -246,8 +246,8 @@ export class AudioEngine {
   /** Start carol `i`, each half of the choir heard from where it stands. False if it is not ready yet. */
   sing(i: number, halves: THREE.Vector3[]) {
     const b = this.carols.get(i); if (!this.ctx || !b || this.ctx.state !== 'running') return false;
-    this.hush(); const c = this.ctx, s = c.createBufferSource(), g = c.createGain(), split = c.createChannelSplitter(2); s.buffer = b; g.gain.value = 0.36; s.connect(g).connect(split);
-    halves.forEach((at, k) => split.connect(this.spot('choir', at, b.duration + 3, 15, 0.7), k)); s.start(); this.song = { s, g, from: c.currentTime };
+    this.hush(); const c = this.ctx, s = c.createBufferSource(), g = c.createGain(), split = c.createChannelSplitter(2); s.buffer = b; g.gain.value = 0.44; s.connect(g).connect(split);
+    halves.forEach((at, k) => split.connect(this.spot('choir', at, b.duration + 3, 26, 0.7), k)); s.start(); this.song = { s, g, from: c.currentTime };
     this.mix.bus.jolts.gain.setTargetAtTime(0.5, c.currentTime, 0.5); return true; // the fireworks give way to them
   }
   /** How far into the carol they are (s), or -1 when nobody is singing. */

@@ -70,7 +70,7 @@ Whoever rode the gullies long ago left pictures on the walls: twelve panels of r
 
 Pine cones lie about under the trees and on the piste. They fly if you hit them and never slow you down.
 
-As the sled pulls in, a choir of twenty boys in blue blazers strikes up in the square: "Joy to the World", "Silent Night", "O Come, All Ye Faithful" and "Hark! The Herald Angels Sing", in four parts, one after another for as long as you stay.
+As the sled pulls in, a choir of twenty boys in red blazers strikes up under the tree: "Joy to the World", "Silent Night", "O Come, All Ye Faithful" and "Hark! The Herald Angels Sing", in four parts for sopranos and altos, one after another for as long as you stay.
 
 Stay at the finish for the fireworks: the show runs about 50 seconds and writes each pup's name across the sky, front seat first, then all three together.
 
@@ -111,7 +111,7 @@ The copy here is simplified and keeps the same licence, so neither it nor a game
 - **Touch steering:** `THUMB` in `src/ui/Thumbs.ts`. `reach` is how far you slide for a full lean (smaller is twitchier), and `pause` is how long a still thumb waits before it counts as holding.
 - **Following the tracks:** `rutPull` in `src/config.ts` is how firmly they hold the sled; `follow` in `src/physics/SledPhysics.ts` decides what counts as following them.
 - **Village and tree:** `src/track/Village.ts` lays out the houses, church, stalls and lamps, `src/track/villageTextures.ts` paints the walls and windows, and `src/track/ChristmasTree.ts` dresses the tree.
-- **Choir:** `src/entities/Choir.ts` draws the boys; `ROWS` sets how many and how tall, `STAND` where they are. The carols are written out in `src/fx/carols.ts`, tune, chords and words, and the lower parts are worked out from the chords. After changing them, `npm run sing` makes the recordings again (it needs Node 24 and ffmpeg); the voices are in `tools/sing.mjs`.
+- **Choir:** `src/entities/Choir.ts` draws the boys; `ROWS` sets how many and how tall, `STAND` where they are, and `LIFE` how much larger than life they are, to match the dogs. The carols are written out in `src/fx/carols.ts`, tune, chords and words, and the lower parts are worked out from the chords. After changing them, `npm run sing` makes the recordings again (it needs Node 24 and ffmpeg); the voices are in `tools/sing.mjs`, a model of each boy's vocal folds, throat and mouth. How they stand apart from one another is in its `BOYS`.
 - **Fireworks:** `src/fx/Fireworks.ts`. `script` is the running order, `kinds` the shells and `INK` the colour of each name.
 - **Pine cones:** `src/entities/PineCones.ts`.
 - **Walkers:** `BEATS` in `src/entities/walkerGait.ts` says where each one walks and `GRAND` how big they are; `src/entities/Walkers.ts` draws them. A test keeps them at least 25 m from the piste and the hidden routes, with their feet planted.
