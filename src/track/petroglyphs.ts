@@ -158,11 +158,12 @@ export function carve() {
   const el = document.createElement('canvas'); el.width = w; el.height = h; const c = el.getContext('2d', { willReadFrequently: true })!; c.lineCap = c.lineJoin = 'round'; c.strokeStyle = c.fillStyle = '#fff';
   all.forEach((draw, n) => {
     c.clearRect(0, 0, w, h); draw(c); const src = c.getImageData(0, 0, w, h).data, ox = (n % 2) * w, oy = Math.floor(n / 2) * h;
-    // Blow after blow with a hammer stone: each leaves a small uneven dent, and they crowd together without quite covering the rock.
+    // The lines were cut first, with clean edges, then filled in blow after blow with a hammer stone: small uneven dents that never stray outside.
+    for (let i = 0; i < w * h; i++) out[(oy + Math.floor(i / w)) * W + ox + (i % w)] = src[i * 4 + 3] * 0.5;
     for (let y = 1; y < h - 1; y += 4) for (let x = 1; x < w - 1; x += 4) {
-      const px = x + (rnd() - 0.5) * 4.5, py = y + (rnd() - 0.5) * 4.5, i = (Math.round(py) * w + Math.round(px)) * 4 + 3; if (!(src[i] > 110) || rnd() < 0.07) continue;
+      const px = x + (rnd() - 0.5) * 4.5, py = y + (rnd() - 0.5) * 4.5, i = (Math.round(py) * w + Math.round(px)) * 4 + 3; if (!(src[i] > 110) || rnd() < 0.3) continue;
       const r = 1.9 + rnd() * 1.5, deep = 150 + rnd() * 105;
-      for (let v = Math.max(0, Math.ceil(py - r)); v <= Math.min(h - 1, py + r); v++) for (let u = Math.max(0, Math.ceil(px - r)); u <= Math.min(w - 1, px + r); u++) if ((u - px) ** 2 + (v - py) ** 2 < r * r) { const j = (oy + v) * W + ox + u; out[j] = Math.max(out[j], deep); }
+      for (let v = Math.max(0, Math.ceil(py - r)); v <= Math.min(h - 1, py + r); v++) for (let u = Math.max(0, Math.ceil(px - r)); u <= Math.min(w - 1, px + r); u++) if ((u - px) ** 2 + (v - py) ** 2 < r * r) { const j = (oy + v) * W + ox + u; out[j] = Math.max(out[j], (deep * src[(v * w + u) * 4 + 3]) / 255); }
     }
   });
   return { data: out, width: W, height: H, count: all.length };

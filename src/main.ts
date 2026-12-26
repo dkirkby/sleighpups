@@ -70,7 +70,7 @@ class Game {
   private thumbs = new Thumbs();
   private wantBoost = false;
   private coat = 0; private acc = 0; private last = 0; private t = 0;
-  private shake = 0; private bark = 0; private lowCam = false; private camReady = false;
+  private shake = 0; private bark = 0; private lowCam = true; private camReady = false;
   private camPos = new THREE.Vector3(); private camAim = new THREE.Vector3();
   private bestTime: number | null = Number(localStorage.getItem(BEST_KEY)) || null;
   private finishedFor = 0;

@@ -39,7 +39,7 @@ The game is a progressive web app: it can be installed, opens full screen with i
 | Boost (when charged) | `Space` | WOOF! button |
 | Pause / resume | `P` or `Esc` | Pause button |
 | Restart | `R` | Pause, then Restart; or Ride again, at the finish |
-| Camera: high chase / low action | `C` | |
+| Camera: low action (to start with) / high chase | `C` | |
 | Mute / unmute | `M` | Mute button |
 
 Restarting puts the sled back at the top, where it waits until you start the ride. The game also pauses itself if you switch to another tab.

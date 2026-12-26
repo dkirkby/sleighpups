@@ -44,8 +44,8 @@ export function hang(r: SideRoute, scene: THREE.Object3D) {
 }
 
 /**
- * The same grey stone as the walls round it, a shade darker where its skin has weathered. The figures are only a little paler
- * than that, and thousands of winters have treated them unevenly: some still clear, some all but gone back to the rock.
+ * The same grey stone as the walls round it, a shade darker where its skin has weathered. The figures are cut
+ * cleanly through to pale stone, with a shadow in the groove round them, and thousands of winters have dulled them unevenly.
  */
 function slabMaterial(map: THREE.Texture, rows: number) {
   const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.86 });
@@ -65,14 +65,17 @@ function slabMaterial(map: THREE.Texture, rows: number) {
         vec2 wall = vec2(vWp.x + vWp.z, vWp.y);
         float broad = smoothstep(0.33, 0.67, texture2D(uNoise, wall * 0.055 + 0.17).r), streak = smoothstep(0.32, 0.6, texture2D(uNoise, wall * vec2(0.36, 0.028) + 0.6).g), pits = smoothstep(0.3, 0.62, texture2D(uNoise, wall * 0.62).g * 0.55 + f0 * 0.45);
         float worn = (0.3 + 0.7 * broad) * (0.55 + 0.45 * streak) * (0.45 + 0.55 * pits);
-        gPeck = texture2D(uArt, vArt).r * skin * (0.36 + 0.64 * worn);
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.54, 0.525, 0.51) * (0.66 + 0.5 * worn + 0.3 * (f0 - 0.5)), gPeck);
+        float art = texture2D(uArt, vArt).r, cut = smoothstep(0.17, 0.36, art) * skin;
+        float groove = max(texture2D(uArt, vArt + vec2(0.0019, 0.0013)).r, texture2D(uArt, vArt - vec2(0.0019, 0.0013)).r); // the dark edge that makes a line look cut
+        diffuseColor.rgb *= 1.0 - 0.62 * smoothstep(0.1, 0.5, groove) * skin * (1.0 - cut);
+        gPeck = cut * (0.66 + 0.34 * smoothstep(0.1, 0.6, worn)) * (1.0 - 0.45 * smoothstep(0.42, 0.3, f0));
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.835, 0.79) * (0.56 + 0.44 * worn + 0.55 * (art - 0.62) + 0.35 * (f0 - 0.5)), gPeck);
         // Snow lies along the top, and has blown up against the foot as it has against the walls.
-        float foot = smoothstep(0.5, 1.02, fract(vArt.y * ${rows.toFixed(1)}) + (old - 0.5) * 0.5 + (f0 - 0.5) * 0.35) * 0.72, rime = max(smoothstep(0.45, 0.75, wn.y + (f0 - 0.5) * 0.5) * vRim, foot); gPeck *= 1.0 - foot; diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.92, 1.0), rime);`)
+        float foot = smoothstep(0.5, 1.02, fract(vArt.y * ${rows.toFixed(1)}) + (old - 0.5) * 0.5 + (f0 - 0.5) * 0.35) * 0.72 * (1.0 - 0.85 * cut), rime = max(smoothstep(0.45, 0.75, wn.y + (f0 - 0.5) * 0.5) * vRim, foot); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.92, 1.0), rime);`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         { float e = 0.05; vec3 g = vec3(face(vWp + vec3(e, 0.0, 0.0), wn), face(vWp + vec3(0.0, e, 0.0), wn), face(vWp + vec3(0.0, 0.0, e), wn)) - f0;
           normal = normalize(normal - (viewMatrix * vec4(g / e * mix(0.2, 0.07, skin) * near, 0.0)).xyz); }`)
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n        totalEmissiveRadiance += diffuseColor.rgb * gPeck * 0.2; // enough to be made out in the shade of the walls');
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n        totalEmissiveRadiance += diffuseColor.rgb * gPeck * 0.34; // enough to be made out in the shade of the walls');
   };
   return m;
 }
