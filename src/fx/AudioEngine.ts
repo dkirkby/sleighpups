@@ -1,5 +1,5 @@
 /**
- * Every sound is synthesised except the owls and the dogs' yelps, which are real. Each comes from its own spot in the world and is
+ * Every sound is synthesised except the owls and the dogs' yelps, which are real. (The choir is too, but ahead of time: tools/sing.mjs.) Each comes from its own spot in the world and is
  * heard from the camera, in stereo meant for headphones (see Space.ts). Call `unlock` from a user gesture.
  */
 import * as THREE from 'three';
@@ -9,6 +9,13 @@ import { Place, Space } from './Space';
 import callUrl from '../assets/owls/great-horned-owl-call.mp3';
 import duetUrl from '../assets/owls/great-horned-owl-duet.mp3';
 import yelpsUrl from '../assets/dogs/yelps.mp3';
+import joyUrl from '../assets/choir/joy-to-the-world.mp3';
+import silentUrl from '../assets/choir/silent-night.mp3';
+import comeUrl from '../assets/choir/o-come-all-ye-faithful.mp3';
+import harkUrl from '../assets/choir/hark-the-herald-angels-sing.mp3';
+
+/** In the order of CAROLS in carols.ts. */
+const SUNG = [joyUrl, silentUrl, comeUrl, harkUrl];
 
 export type OwlCall = 'call' | 'duet';
 
@@ -45,6 +52,7 @@ export class AudioEngine {
   private straps: Place[] = []; private body!: Place; private dogs: Place[] = [];
   private brass: [AudioBuffer, AudioBuffer][] = []; private ringing = 0;
   private owls: Partial<Record<OwlCall, AudioBuffer>> = {};
+  private carols = new Map<number, AudioBuffer | null>(); private song?: { s: AudioBufferSourceNode; g: GainNode; from: number };
   private cries?: AudioBuffer; private lately: number[] = [];
   /** Where things are on the sled, in the world. Keep these up to date and their sounds follow. */
   readonly at = { sled: new THREE.Vector3(), flanks: [0, 1].map(() => new THREE.Vector3()), dogs: [0, 1, 2].map(() => new THREE.Vector3()), straps: Array.from({ length: STRAPS }, () => new THREE.Vector3()) };
@@ -74,9 +82,11 @@ export class AudioEngine {
     const { space, at } = this, { bus } = mix; this.body = space.place(bus.jolts, at.sled); this.dogs = at.dogs.map((d) => space.place(bus.life, d)); this.straps = at.straps.map((s) => space.place(bus.life, s, undefined, 0.35));
     this.carve = at.flanks.map((r, i) => { const b = this.bed('bandpass', 2400, 0.7, 0.4 + i * 1.3); b.g.connect(space.place(bus.bed, r, undefined, 0.12).in); return b; });
     this.brass = BRASS.map((f) => [false, true].map((hard) => { const d = strike(c.sampleRate, f, hard), b = c.createBuffer(1, d.length, c.sampleRate); b.copyToChannel(d, 0); return b; }) as [AudioBuffer, AudioBuffer]);
-    const load = (url: string, done: (b: AudioBuffer) => void) => fetch(url).then((r) => { if (!r.ok) throw new Error(`${r.status}`); return r.arrayBuffer(); }).then((b) => c.decodeAudioData(b)).then(done).catch((e) => console.warn(`Recording ${url} did not load`, e));
-    void load(callUrl, (b) => { this.owls.call = b; }); void load(duetUrl, (b) => { this.owls.duet = b; }); void load(yelpsUrl, (b) => { this.cries = b; });
+    this.load(callUrl, (b) => { this.owls.call = b; }); this.load(duetUrl, (b) => { this.owls.duet = b; }); this.load(yelpsUrl, (b) => { this.cries = b; });
     document.addEventListener('visibilitychange', () => { if (document.hidden) void c.suspend(); else if (!this.held) void c.resume(); });
+  }
+  private load(url: string, done: (b: AudioBuffer) => void, failed?: () => void) {
+    void fetch(url).then((r) => { if (!r.ok) throw new Error(`${r.status}`); return r.arrayBuffer(); }).then((b) => this.ctx!.decodeAudioData(b)).then(done).catch((e) => { console.warn(`Recording ${url} did not load`, e); failed?.(); });
   }
   private bed(type: BiquadFilterType, freq: number, q: number, from: number) {
     const c = this.ctx!, s = c.createBufferSource(); s.buffer = this.noise; s.loop = true;
@@ -226,6 +236,25 @@ export class AudioEngine {
     this.lately.push(i); if (this.lately.length > 5) this.lately.shift();
     s.buffer = this.cries; s.playbackRate.value = VOICE[dog] ** 0.4 * (0.96 + Math.random() * 0.07); g.gain.value = YELP * force ** 1.15;
     s.connect(g).connect(this.dogs[seat].in); s.start(t, i * every, every - 0.1); s.onended = () => g.disconnect();
+  }
+  /** Have carol `i` ready to sing. Decoded they are big, so only the one being sung and the next are kept. */
+  rehearse(i: number) {
+    if (!this.ctx || this.carols.has(i)) return;
+    for (const k of this.carols.keys()) if (k !== (i + SUNG.length - 1) % SUNG.length) this.carols.delete(k);
+    this.carols.set(i, null); this.load(SUNG[i], (b) => { if (this.carols.has(i)) this.carols.set(i, b); }, () => setTimeout(() => this.carols.delete(i), 4000));
+  }
+  /** Start carol `i`, each half of the choir heard from where it stands. False if it is not ready yet. */
+  sing(i: number, halves: THREE.Vector3[]) {
+    const b = this.carols.get(i); if (!this.ctx || !b || this.ctx.state !== 'running') return false;
+    this.hush(); const c = this.ctx, s = c.createBufferSource(), g = c.createGain(), split = c.createChannelSplitter(2); s.buffer = b; g.gain.value = 0.36; s.connect(g).connect(split);
+    halves.forEach((at, k) => split.connect(this.spot('choir', at, b.duration + 3, 15, 0.7), k)); s.start(); this.song = { s, g, from: c.currentTime };
+    this.mix.bus.jolts.gain.setTargetAtTime(0.5, c.currentTime, 0.5); return true; // the fireworks give way to them
+  }
+  /** How far into the carol they are (s), or -1 when nobody is singing. */
+  sung() { const { song, ctx } = this; if (!song || !ctx) return -1; const t = ctx.currentTime - song.from; if (t < song.s.buffer!.duration) return t; this.hush(); return -1; }
+  hush() {
+    if (!this.song || !this.ctx) return; const { s, g } = this.song, t = this.ctx.currentTime; this.song = undefined;
+    g.gain.setTargetAtTime(0, t, 0.12); s.stop(t + 0.7); this.mix.bus.jolts.gain.setTargetAtTime(1, t, 0.3);
   }
   wobble() { if (!this.ctx) return; const t = this.ctx.currentTime; for (let i = 0; i < 5; i++) this.tone(this.body.in, 620 - i * 70 + (i % 2) * 120, t + i * 0.11, 0.1, 0.12, 'triangle'); }
   /** The village tree rings out. */

@@ -4,7 +4,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import './styles.css';
-import { CHALLENGE, CLOTH, COLORS, PHYS } from './config';
+import { CHALLENGE, CLOTH, COLORS, PHYS, TRACK } from './config';
 import { buildKennel, Dog, DOGS, scarfTexture } from './entities/DogFactory';
 import { Owls } from './entities/Owls';
 import { PineCones } from './entities/PineCones';
@@ -12,6 +12,7 @@ import { Snowmen } from './entities/Snowmen';
 import { loadWalker, Walkers } from './entities/Walkers';
 import { DECK, RUNNER_X, Sled } from './entities/SledFactory';
 import { AudioEngine } from './fx/AudioEngine';
+import { CAROLS } from './fx/carols';
 import { Fireworks } from './fx/Fireworks';
 import { Burst, RunnerTrail, setPointScale, Snowfall, SpeedLines } from './fx/Particles';
 import { softDot } from './fx/textures';
@@ -251,6 +252,7 @@ class Game {
     if (this.dealt) return; this.dealt = true;
     this.sim.deal(Math.floor(Math.random() * 2 ** 31)); this.snowmen.place(this.sim.snowmen);
     this.sim.reset(); this.pack.reset(); this.jingle.reset(); this.lights.reset(); this.props.reset(); this.cones.reset(); this.trail.reset(); this.spray.clear(); this.show.clear();
+    this.concert = { next: 0, wait: 0 }; this.audio.hush();
     this.sniffed = undefined; this.wantBoost = false; this.acc = 0; this.shake = 0; this.finishedFor = 0;
   }
   /** Freeze or carry on. Only a ride in progress can be paused. */
@@ -258,7 +260,7 @@ class Game {
     if (on === this.paused || (on && this.state !== 'playing')) return;
     this.paused = on; this.keys.clear(); this.thumbs.clear(); this.hud.pause(on); this.audio.hold(on);
   }
-  jump(s: number, route?: number) { this.state = 'playing'; this.hud.show('playing'); this.sim.placeAt(s, 19, route === undefined ? this.track : this.track.sides[route]); this.snowmen.place(this.sim.snowmen); this.pack.reset(); this.jingle.reset(); this.trail.reset(); this.camReady = false; this.settle(); }
+  jump(s: number, route?: number) { this.concert = { next: 0, wait: 0 }; this.audio.hush(); this.state = 'playing'; this.hud.show('playing'); this.sim.placeAt(s, 19, route === undefined ? this.track : this.track.sides[route]); this.snowmen.place(this.sim.snowmen); this.pack.reset(); this.jingle.reset(); this.trail.reset(); this.camReady = false; this.settle(); }
   /** The way down the sled is on now; distances along the run are measured on it. */
   private get line() { return this.sim.line; }
 
@@ -402,14 +404,14 @@ class Game {
       cam.position.copy(this.camPos); cam.lookAt(this.camAim); fov = 52;
     } else {
       const done = this.state === 'finished' ? smoothstep(0, 5, this.finishedFor) : 0;
-      const back = (this.lowCam ? 4.3 : 5.3) + narrow * 3.4 + done * 6, high = (this.lowCam ? 1.75 : 3.0) + narrow * 1.2 + done * 0.5;
+      const back = (this.lowCam ? 4.3 : 5.3) + narrow * 3.4 + done * 4.8, high = (this.lowCam ? 1.75 : 3.0) + narrow * 1.2 + done * 0.5;
       // Tuck in behind the sled where the trees or the rocks close in.
       const cs = this.pose.s - back, room = line === this.track ? 7.9 : Math.max(0.9, Math.min(line.halfWidth(cs), line.halfWidth(this.pose.s)) - 0.9), off = Math.min(this.lowCam ? 1.9 : 3.1, room * 0.62);
       const cl = clamp(this.pose.lat * 0.86 - off + p.latV * 0.12 + done * -1.5, -room, room);
       const w = line.toWorld(cs, cl), ground = w.y;
       const sledY = this.sled.root.position.y + line.slope(this.pose.s) * back * 0.85;
       this.v.set(w.x, Math.max(lerp(ground, sledY, 0.55) + high, ground + 1.0), w.z);
-      const a = line.toWorld(this.pose.s + 7.5, this.pose.lat * 0.72 + Math.min(0.95, room * 0.2) + done * (cam.aspect > 1.2 ? 1.3 : 0), 0), aim = new THREE.Vector3(a.x, this.sled.root.position.y - line.slope(this.pose.s) * 7.5 + 1.25 + done * (cam.aspect > 1.2 ? 5.6 : 2.6), a.z);
+      const a = line.toWorld(this.pose.s + 7.5, this.pose.lat * 0.72 + Math.min(0.95, room * 0.2) + done * (cam.aspect > 1.2 ? 1.3 : -2.4), 0), aim = new THREE.Vector3(a.x, this.sled.root.position.y - line.slope(this.pose.s) * 7.5 + 1.25 + done * (cam.aspect > 1.2 ? 5.6 : 2.6), a.z);
       if (!this.camReady) { this.camPos.copy(this.v); this.camAim.copy(aim); this.camReady = true; }
       // Track forward motion exactly and ease only the offsets, so speed never opens a gap.
       const dir = line.heading(this.pose.s), mv = p.v * dt, lead = -line.slope(this.pose.s) * mv;
@@ -427,6 +429,18 @@ class Game {
     fov += narrow * 12;
     if (Math.abs(cam.fov - fov) > 0.02) { cam.fov = dt ? damp(cam.fov, fov, 3.5, dt) : fov; cam.updateProjectionMatrix(); }
     setPointScale(this.renderer.domElement.height, cam.fov);
+  }
+
+  private concert = { next: 0, wait: 0 };
+  /** The choir in the square strikes up as the sled pulls in, and sings one carol after another until the next ride. */
+  private carols(dt: number) {
+    const { concert, village: { choir } } = this, near = TRACK.length - this.sim.progress < 700; let at = this.audio.sung();
+    if (near) this.audio.rehearse(concert.next);
+    if (this.state === 'finished' && at < 0) {
+      concert.wait += dt; // the first waits for the sled to slow, the others for everyone to turn the page
+      if (concert.wait > 3.2 && this.audio.sing(concert.next, choir.halves.map((h) => h.clone().add(this.village.origin)))) { concert.next = (concert.next + 1) % CAROLS.length; concert.wait = 0; at = 0; }
+    }
+    if (this.village.near) choir.update(this.t, (concert.next + CAROLS.length - 1) % CAROLS.length, at, dt);
   }
 
   private ear = { speed: 0, lean: 0, grounded: true, walls: 0, trees: 0, time: 0 };
@@ -467,7 +481,7 @@ class Game {
     const o = this.sled.root.position, th = this.line.heading(p.s), texel = 68 / this.q.shadowSize * 4;
     const mx = Math.round((o.x + Math.sin(th) * 12) / texel) * texel, mz = Math.round((o.z - Math.cos(th) * 12) / texel) * texel, my = Math.round(o.y / texel) * texel;
     this.moon.target.position.set(mx, my, mz); this.moon.position.copy(this.moon.target.position).add(MOON);
-    this.lights.update(p.progress, dt); this.props.update(dt, p.line, { camera: this.camera, sled: this.moon.target.position, shadow: this.moon.shadow.camera, moon: MOON }); this.detail.update(this.camera.position); this.walkers?.update(this.t, dt, this.camera.position, this.camera.getWorldDirection(this.v)); this.village.update(this.camera.position, dt);
+    this.lights.update(p.progress, dt); this.props.update(dt, p.line, { camera: this.camera, sled: this.moon.target.position, shadow: this.moon.shadow.camera, moon: MOON }); this.detail.update(this.camera.position); this.walkers?.update(this.t, dt, this.camera.position, this.camera.getWorldDirection(this.v)); this.village.update(this.camera.position, dt); this.carols(dt);
     this.sky.position.copy(this.camera.position); this.sky.userData.time.value = this.t + 40;
     // The aurora breathes a little green into the light on the snow.
     const breath = 0.5 + 0.5 * Math.sin(this.t * 0.5) * Math.sin(this.t * 0.31 + 1); const { flash } = this.show, night = this.state === 'finished' ? smoothstep(0, 4, this.finishedFor) : 0; this.sky.userData.dim.value = night; this.sky.userData.flash.value.copy(flash); this.moon.intensity = 2.5 * (1 - 0.45 * night); this.ambient.intensity = 1.15 * (1 - 0.3 * night); this.ambient.color.setRGB(0.2 - breath * 0.05 + flash.r * 0.5, 0.37 + breath * 0.15 + flash.g * 0.5, 0.74 - breath * 0.08 + flash.b * 0.5);
@@ -503,6 +517,9 @@ class Game {
   skip(seconds: number) { for (let i = 0; i < seconds * 60; i++) this.tick(1 / 60); this.render(); return this.stats(); }
   stats() { const p = this.sim, i = this.renderer.info.render; return { state: this.state, line: p.line === this.track ? 'piste' : (p.line as SideRoute).name, s: +p.s.toFixed(1), v: +p.v.toFixed(1), t: +p.time.toFixed(1), lights: p.lights, q: this.q.name, calls: i.calls, tris: i.triangles }; }
 }
+
+// Once installed or visited, it can be played with no connection. Not while developing, where stale files would only confuse.
+if (import.meta.env.PROD && 'serviceWorker' in navigator) addEventListener('load', () => { navigator.serviceWorker.register('./sw.js').catch((e) => console.warn('No offline play', e)); });
 
 const loading = new Loading();
 try {

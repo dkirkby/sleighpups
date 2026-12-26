@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { TRACK } from '../config';
+import { Choir, STAND } from '../entities/Choir';
 import { softDot, woodTexture } from '../fx/textures';
 import { clamp, hash2, mulberry32, noise2, smoothstep } from '../utils';
 import { decorateTree } from './ChristmasTree';
@@ -59,7 +60,7 @@ export class Village {
     const row = (sd: number) => Array.from({ length: 6 }, (_, i) => this.lamp(sd * 10.8, 88 - i * 13));
     for (const sd of [-1, 1]) { const tops = row(sd); for (let i = 1; i < tops.length; i++) this.string(tops[i - 1], tops[i], 1.0, 17); }
     for (const deg of [186, 216, 247, 277, 307, 337]) { const a = (deg * Math.PI) / 180; this.lamp(Math.cos(a) * 19.5, Math.sin(a) * 18); }
-    this.presents();
+    this.presents(); this.pool(M(STAND.x, 0, STAND.z + 0.9), 4.6, 0.5, 0.012);
 
     const wood = { roughness: 0.88, vertexColors: true }, sided = sidingTexture(), rough = stoneTexture(), smooth = plasterTexture();
     const big = [this.siding.build(new THREE.MeshStandardMaterial({ ...wood, map: sided.map, bumpMap: sided.bump, bumpScale: 2.2 })), this.plaster.build(new THREE.MeshStandardMaterial({ ...wood, map: smooth.map, bumpMap: smooth.bump, bumpScale: 1, roughness: 0.95 })),
@@ -72,6 +73,7 @@ export class Village {
     const small = [this.bits.build(new THREE.MeshStandardMaterial({ ...wood, map: woodTexture() })), this.flakes.build(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }))]; for (const m of small) { lamplight(m.material as THREE.Material, this.lamps); m.receiveShadow = true; this.fine.add(m); }
     this.fine.add(this.ice.build(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.12, metalness: 0.1, transparent: true, opacity: 0.78, emissive: 0x24364d })));
     const pool = this.pools.build(new THREE.MeshBasicMaterial({ color: new THREE.Color().setScalar(glow ? 1 : 0.22), map: softDot(), vertexColors: true, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 })); this.fine.add(pool);
+    this.choir = new Choir((x, z) => this.ground(x, z), glow); this.fine.add(this.choir.group);
     this.fine.traverse((m) => { m.frustumCulled = false; }); this.group.add(this.fine);
 
     // Pines tucked between the houses so the square feels wooded.
@@ -101,6 +103,7 @@ export class Village {
     this.buildFinish(scene);
     scene.add(this.group);
   }
+  readonly choir: Choir;
   private casts: THREE.Mesh[]; private pines: THREE.Mesh[]; private tree: THREE.Group;
 
   /** Height of the snow at a spot in the village, relative to the foot of the tree. */
@@ -253,9 +256,9 @@ export class Village {
   }
   private bulb(at: THREE.Matrix4, hue: number, k: number, size = 0.8 + 0.25 * k) { const h = [[2.1, 1.15, 0.42], [1.7, 0.05, 0.03], [0.06, 1.3, 0.22], [0.06, 0.38, 2.0], [2.0, 0.6, 0.03]][hue]; this.bulbs.push({ m: at.clone().multiply(M(0, 0, 0, 0, size)), c: new THREE.Color(h[0] * k, h[1] * k, h[2] * k) }); }
   /** Lamplight lying on the snow, draped over whatever slope it falls on. */
-  private pool(at: THREE.Matrix4, r: number, k: number) {
+  private pool(at: THREE.Matrix4, r: number, k: number, up = 0.1) {
     const o = new THREE.Vector3().setFromMatrixPosition(at), n = 6, grid: THREE.Vector3[][] = [], uv: [number, number][][] = [];
-    for (let j = 0; j <= n; j++) { grid.push([]); uv.push([]); for (let i = 0; i <= n; i++) { const x = o.x + ((i / n) * 2 - 1) * r, z = o.z + ((j / n) * 2 - 1) * r; grid[j].push(new THREE.Vector3(x, this.ground(x, z) + 0.1, z)); uv[j].push([i / n, j / n]); } }
+    for (let j = 0; j <= n; j++) { grid.push([]); uv.push([]); for (let i = 0; i <= n; i++) { const x = o.x + ((i / n) * 2 - 1) * r, z = o.z + ((j / n) * 2 - 1) * r; grid[j].push(new THREE.Vector3(x, this.ground(x, z) + up, z)); uv[j].push([i / n, j / n]); } }
     this.pools.sheet(grid, new THREE.Color(1.0 * k, 0.5 * k, 0.17 * k), false, uv);
   }
 
@@ -294,6 +297,8 @@ export class Village {
     g.add(bulbs); scene.add(g);
   }
 
+  /** Whether the small things in the village are drawn. */
+  get near() { return this.fine.visible; }
   update(cam: THREE.Vector3, dt: number) {
     const d = cam.distanceTo(this.origin), k = 1 + Math.max(0, d - 150) / 430, near = d < 260;
     this.group.position.copy(this.origin).sub(cam).divideScalar(k).add(cam); this.clock.value += dt;

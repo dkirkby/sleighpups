@@ -1,5 +1,5 @@
 /** The groups sounds are mixed in, each kept in hand on its own before they meet. */
-export type Bus = 'bed' | 'life' | 'jolts' | 'owls';
+export type Bus = 'bed' | 'life' | 'jolts' | 'owls' | 'choir';
 
 interface Squeeze { over: number; ratio: number; knee: number; attack: number; release: number; gain: number }
 /**
@@ -15,6 +15,8 @@ export const MIX: Record<Bus | 'glue' | 'limit', Squeeze> = {
   jolts: { over: -22, ratio: 4, knee: 8, attack: 0.004, release: 0.16, gain: 2 },
   /** Owls pass anywhere from far off to right overhead, so they are evened out the most. */
   owls: { over: -34, ratio: 5, knee: 8, attack: 0.02, release: 0.5, gain: 6 },
+  /** Already sung at an even level: only the loudest chords are held back. */
+  choir: { over: -20, ratio: 2, knee: 10, attack: 0.03, release: 0.4, gain: 1 },
   /** Everything together, very gently, to lift the quiet stretches toward the busy ones. */
   glue: { over: -28, ratio: 1.8, knee: 14, attack: 0.03, release: 0.4, gain: 6 },
   /** Never clip. Should hardly ever have work to do. */
@@ -33,7 +35,7 @@ export class Mixer {
   constructor(private c: BaseAudioContext) {
     this.in = c.createGain();
     this.out = this.squeeze('limit', this.squeeze('glue', this.in));
-    this.bus = Object.fromEntries((['bed', 'life', 'jolts', 'owls'] as const).map((k) => { const g = c.createGain(); this.squeeze(k, g).connect(this.in); return [k, g]; })) as Record<Bus, GainNode>;
+    this.bus = Object.fromEntries((['bed', 'life', 'jolts', 'owls', 'choir'] as const).map((k) => { const g = c.createGain(); this.squeeze(k, g).connect(this.in); return [k, g]; })) as Record<Bus, GainNode>;
   }
   private squeeze(name: keyof typeof MIX, from: AudioNode) {
     const m = MIX[name], n = this.c.createDynamicsCompressor(), g = this.c.createGain(); this.stages[name] = n;

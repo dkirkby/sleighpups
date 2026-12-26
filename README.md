@@ -21,6 +21,16 @@ Every push to `main` is tested, built and published to GitHub Pages by `.github/
 
 `dist/` can be put on any static host. It must be served over HTTP; opening `index.html` as a file will not work.
 
+## Put it on your phone
+
+The game is a progressive web app: it can be installed, opens full screen with its own icon, and plays with no connection once it has been opened online.
+
+- **iPhone or iPad:** open the page in Safari, tap Share, then Add to Home Screen.
+- **Android:** in Chrome's menu, Add to Home screen or Install app.
+- **Computer:** Chrome and Edge show an install button in the address bar.
+
+`public/` holds the manifest and icons. `vite.config.ts` writes the service worker, `sw.js`, at build time, so offline play works from `npm run preview` or a real host but not from `npm run dev`.
+
 ## Controls
 
 | Action | Keyboard | Touch |
@@ -60,6 +70,8 @@ Whoever rode the gullies long ago left pictures on the walls: twelve panels of r
 
 Pine cones lie about under the trees and on the piste. They fly if you hit them and never slow you down.
 
+As the sled pulls in, a choir of twenty boys in blue blazers strikes up in the square: "Joy to the World", "Silent Night", "O Come, All Ye Faithful" and "Hark! The Herald Angels Sing", in four parts, one after another for as long as you stay.
+
 Stay at the finish for the fireworks: the show runs about 50 seconds and writes each pup's name across the sky, front seat first, then all three together.
 
 The pups swap seats every time you restart. Great horned owls drop by to fly alongside; they never touch the sled and cannot affect the run.
@@ -73,6 +85,8 @@ It is best on headphones or earbuds. Everything you hear comes from its own plac
 The 25 sleigh bells are simulated. Each has a loose pellet inside that rings it on impact, so they jingle with speed, bumps and bends, float silently over a jump and crash on landing.
 
 ## Credits
+
+The carols are long out of copyright and are sung by a program, not by people. Who wrote them is in `src/assets/choir/CREDITS.md`.
 
 The pups' yelps are cut from two recordings, "Dog talking or howling" (freesound_community) and "Dog crying and yelping" (thumblegray), both via Pixabay. Details are in `src/assets/dogs/CREDITS.md`.
 
@@ -97,6 +111,7 @@ The copy here is simplified and keeps the same licence, so neither it nor a game
 - **Touch steering:** `THUMB` in `src/ui/Thumbs.ts`. `reach` is how far you slide for a full lean (smaller is twitchier), and `pause` is how long a still thumb waits before it counts as holding.
 - **Following the tracks:** `rutPull` in `src/config.ts` is how firmly they hold the sled; `follow` in `src/physics/SledPhysics.ts` decides what counts as following them.
 - **Village and tree:** `src/track/Village.ts` lays out the houses, church, stalls and lamps, `src/track/villageTextures.ts` paints the walls and windows, and `src/track/ChristmasTree.ts` dresses the tree.
+- **Choir:** `src/entities/Choir.ts` draws the boys; `ROWS` sets how many and how tall, `STAND` where they are. The carols are written out in `src/fx/carols.ts`, tune, chords and words, and the lower parts are worked out from the chords. After changing them, `npm run sing` makes the recordings again (it needs Node 24 and ffmpeg); the voices are in `tools/sing.mjs`.
 - **Fireworks:** `src/fx/Fireworks.ts`. `script` is the running order, `kinds` the shells and `INK` the colour of each name.
 - **Pine cones:** `src/entities/PineCones.ts`.
 - **Walkers:** `BEATS` in `src/entities/walkerGait.ts` says where each one walks and `GRAND` how big they are; `src/entities/Walkers.ts` draws them. A test keeps them at least 25 m from the piste and the hidden routes, with their feet planted.
