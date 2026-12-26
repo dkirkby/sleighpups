@@ -29,7 +29,7 @@ export function face(r: SideRoute, n: Nook) {
 /** Hang the panels on the walls. */
 export function hang(r: SideRoute, scene: THREE.Object3D) {
   const sheet = carve(), map = new THREE.DataTexture(sheet.data, sheet.width, sheet.height, THREE.RedFormat); map.generateMipmaps = true; map.minFilter = THREE.LinearMipmapLinearFilter; map.magFilter = THREE.LinearFilter; map.anisotropy = 8; map.needsUpdate = true;
-  const mat = slabMaterial(map), rows = Math.ceil(sheet.count / 2);
+  const rows = Math.ceil(sheet.count / 2), mat = slabMaterial(map, rows);
   for (const p of r.nooks) {
     const pts = face(r, p), pos: number[] = [], uv: number[] = [], rim: number[] = [], idx: number[] = [], g = new THREE.BufferGeometry();
     pts.forEach(([s, u, h, e], k) => {
@@ -43,8 +43,11 @@ export function hang(r: SideRoute, scene: THREE.Object3D) {
   }
 }
 
-/** Desert varnish: rock so long in the weather that its skin has gone dark, with the paler stone showing wherever it has been pecked away. */
-function slabMaterial(map: THREE.Texture) {
+/**
+ * The same grey stone as the walls round it, a shade darker where its skin has weathered. The figures are only a little paler
+ * than that, and thousands of winters have treated them unevenly: some still clear, some all but gone back to the rock.
+ */
+function slabMaterial(map: THREE.Texture, rows: number) {
   const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.86 });
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uNoise = { value: snowNoiseTexture() }; sh.uniforms.uArt = { value: map };
@@ -55,16 +58,21 @@ function slabMaterial(map: THREE.Texture) {
         ${rockGLSL}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         vec3 wn = normalize(vWn); float f0 = face(vWp, wn), near = 1.0 - smoothstep(20.0, 70.0, length(vViewPosition)), old = texture2D(uNoise, vWp.zy * 0.13 + 0.4).g;
-        float skin = 1.0 - smoothstep(0.25, 0.8, vRim + (f0 - 0.5) * 0.9);
-        vec3 bare = mix(vec3(0.045, 0.05, 0.068), vec3(0.27, 0.275, 0.31), smoothstep(0.34, 0.78, f0));
-        diffuseColor.rgb = mix(bare, mix(vec3(0.078, 0.047, 0.038), vec3(0.21, 0.125, 0.092), smoothstep(0.3, 0.75, f0 * 0.6 + old * 0.4)), skin);
-        gPeck = texture2D(uArt, vArt).r * skin * (0.72 + 0.28 * smoothstep(0.3, 0.5, old + f0 * 0.2));
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.78, 0.63, 0.47) * (0.78 + 0.4 * f0), gPeck);
-        float rime = smoothstep(0.45, 0.75, wn.y + (f0 - 0.5) * 0.5) * vRim; diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.92, 1.0), rime);`)
+        float skin = 1.0 - smoothstep(0.1, 0.85, vRim + (f0 - 0.5) * 0.9);
+        vec3 stone = mix(vec3(0.045, 0.05, 0.068), vec3(0.27, 0.275, 0.31), smoothstep(0.34, 0.72, f0));
+        diffuseColor.rgb = stone * mix(1.0, 0.74 + 0.3 * old, skin);
+        // Wear: broad patches a figure or so across, streaks where meltwater runs down, and pits where grains have dropped out.
+        vec2 wall = vec2(vWp.x + vWp.z, vWp.y);
+        float broad = smoothstep(0.33, 0.67, texture2D(uNoise, wall * 0.055 + 0.17).r), streak = smoothstep(0.32, 0.6, texture2D(uNoise, wall * vec2(0.36, 0.028) + 0.6).g), pits = smoothstep(0.3, 0.62, texture2D(uNoise, wall * 0.62).g * 0.55 + f0 * 0.45);
+        float worn = (0.3 + 0.7 * broad) * (0.55 + 0.45 * streak) * (0.45 + 0.55 * pits);
+        gPeck = texture2D(uArt, vArt).r * skin * (0.36 + 0.64 * worn);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.54, 0.525, 0.51) * (0.66 + 0.5 * worn + 0.3 * (f0 - 0.5)), gPeck);
+        // Snow lies along the top, and has blown up against the foot as it has against the walls.
+        float foot = smoothstep(0.5, 1.02, fract(vArt.y * ${rows.toFixed(1)}) + (old - 0.5) * 0.5 + (f0 - 0.5) * 0.35) * 0.72, rime = max(smoothstep(0.45, 0.75, wn.y + (f0 - 0.5) * 0.5) * vRim, foot); gPeck *= 1.0 - foot; diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.92, 1.0), rime);`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         { float e = 0.05; vec3 g = vec3(face(vWp + vec3(e, 0.0, 0.0), wn), face(vWp + vec3(0.0, e, 0.0), wn), face(vWp + vec3(0.0, 0.0, e), wn)) - f0;
           normal = normalize(normal - (viewMatrix * vec4(g / e * mix(0.2, 0.07, skin) * near, 0.0)).xyz); }`)
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n        totalEmissiveRadiance += diffuseColor.rgb * gPeck * 0.24; // enough to be made out in the shade of the walls');
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n        totalEmissiveRadiance += diffuseColor.rgb * gPeck * 0.2; // enough to be made out in the shade of the walls');
   };
   return m;
 }
