@@ -75,6 +75,8 @@ export class HUD {
   }
   setBest(b: number | null) { this.$('best').textContent = b ? `Best time ${fmtTime(b)}` : ''; }
   setMuted(m: boolean) { const e = this.$('mute'); e.textContent = m ? 'Muted. Turn sound on' : 'Mute'; e.classList.toggle('muted', m); }
+  /** While the graphics are away, say so and hold the button that would carry on. */
+  waiting(on: boolean) { document.body.classList.toggle('waiting', on); (this.$('resume') as HTMLButtonElement).disabled = on; this.$('paused').querySelector('h2')!.textContent = on ? 'One moment…' : 'Paused'; }
   pause(on: boolean) { document.body.classList.toggle('paused', on); if (on) this.$('resume').focus({ preventScroll: true }); }
   show(state: 'title' | 'ready' | 'playing' | 'finished') { document.body.dataset.state = state; }
 

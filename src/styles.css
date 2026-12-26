@@ -93,3 +93,5 @@ body[data-state=finished] .speed, body[data-state=finished] .progress, body[data
 #finished h2 { font-size: clamp(20px, 2vw, 28px); } #finished .big { font-size: clamp(38px, 4.200vw, 60px); } #finished dl { margin: 6px 0 14px; } #finished .how { margin-top: 9px; }
 @media (min-aspect-ratio: 6/5) { #finished { justify-items: end; padding-right: 2.600vw; } }
 #tools #mute.muted { background: var(--warm); color: #2a1503; border-color: transparent; }
+#resume:disabled { opacity: .45; } .waiting #paused { opacity: 1; visibility: visible; background: #14284a; } .waiting #paused #anew { visibility: hidden; }
+#diary { position: fixed; left: 8px; bottom: 8px; z-index: 40; margin: 0; pointer-events: none; font: 10px/1.35 ui-monospace, Menlo, monospace; color: #fff; text-shadow: 0 1px 2px #000; opacity: .85; }

@@ -20,7 +20,7 @@ import { BellRig, STRAP } from './physics/Bells';
 import { LightRope, ScarfTail } from './physics/Cloth';
 import { DogPack } from './physics/DogPhysics';
 import { autopilot, SledInput, SledPhysics } from './physics/SledPhysics';
-import { isTouch, LEVELS, pickQuality } from './quality';
+import { isTouch, LEVELS, pickQuality, type Quality } from './quality';
 import { Detail } from './track/Detail';
 import { bulbMaterial, Lights } from './track/LightsBuilder';
 import { buildSky, Props } from './track/PropsBuilder';
@@ -29,10 +29,12 @@ import type { SideRoute } from './track/SideRoute';
 import type { Obstacle } from './track/Line';
 import { Track } from './track/TrackSpline';
 import { Village } from './track/Village';
+import { Diary } from './ui/Diary';
 import { HUD } from './ui/HUD';
 import { Loading, Stage } from './ui/Loading';
 import { Thumbs } from './ui/Thumbs';
 import { clamp, damp, lerp, smoothstep } from './utils';
+import { warmUp } from './warmup';
 
 /** `ready` is parked at the top, waiting for the player to set off. */
 type State = 'title' | 'ready' | 'playing' | 'finished';
@@ -77,13 +79,15 @@ class Game {
   private frames: number[] = [];
   auto = params.has('auto');
   paused = false;
+  /** The system has taken the graphics back, as phones do when short of memory; nothing can be drawn until it returns them. */
+  private lost = false; private diary = new Diary(params.has('debug'));
 
   constructor() {
     const canvas = document.getElementById('view') as HTMLCanvasElement;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !this.q.bloom, powerPreference: 'high-performance' });
     this.renderer.info.autoReset = false; this.renderer.toneMapping = THREE.ACESFilmicToneMapping; this.renderer.toneMappingExposure = 1.05;
     this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.PCFShadowMap;
-
+    canvas.addEventListener('webglcontextlost', () => this.lose()); canvas.addEventListener('webglcontextrestored', () => void this.regain());
   }
 
   /** Build the world a piece at a time, telling `stage` what comes next so the loading screen can keep up. */
@@ -137,14 +141,32 @@ class Game {
     this.shuffle();
     this.hud.onStart = () => this.start(); this.hud.onRestart = () => this.restart(); this.hud.onPause = () => this.pause(!this.paused); this.hud.onMute = () => { this.audio.unlock(); return this.audio.toggleMute(); };
     this.setupComposer();
-    addEventListener('resize', () => { this.resize(); if (this.paused) this.render(); }); this.resize();
+    addEventListener('resize', () => { this.resize(); if (this.paused && !this.lost) this.render(); }); this.resize();
     document.addEventListener('visibilitychange', () => { if (document.hidden) this.pause(true); });
     this.poseSled(0);
     // Shaders depend on where they draw to, so warm them up aimed at the same buffer the game will use.
     await stage('shaders'); if (this.composer) this.renderer.setRenderTarget(this.composer.readBuffer);
-    await this.renderer.compileAsync(scene, this.camera); this.renderer.setRenderTarget(null);
-    await stage('frame'); this.tick(1 / 60); this.render(); this.renderer.getContext().finish();
+    await this.renderer.compileAsync(scene, this.camera); this.renderer.setRenderTarget(null); this.audio.prepare();
+    await stage('frame'); this.tick(1 / 60); await this.warm(); this.tick(1 / 60); this.render(); this.renderer.getContext().finish();
   }
+  /** Get every last thing ready to draw. Dogs in other seats are left out: they share all but their shapes with those riding. */
+  private async warm() {
+    const spare = new Set<THREE.Object3D>(this.kennel.flat().filter((d) => !this.dogs.includes(d)).map((d) => d.root));
+    this.village.update(this.village.origin, 0); // as if we were there, shadows and all
+    await warmUp(this.renderer, this.scene, this.camera, this.composer?.readBuffer ?? null, (o) => spare.has(o));
+    this.village.update(this.camera.position, 0);
+  }
+  private lose() {
+    this.lost = true; this.diary.note(`graphics lost, ${this.where()}`); this.pause(true); this.hud?.waiting(true);
+  }
+  /** Three.js has started afresh by now. Ask for less this time, and get everything ready again before going on. */
+  private async regain() {
+    const began = performance.now(); if (this.hud) { if (this.q.name !== 'low') this.lower(LEVELS.low); await this.warm(); this.tick(0); this.render(); }
+    this.lost = this.renderer.getContext().isContextLost(); this.frames = []; if (this.lost) return;
+    this.hud?.waiting(false); this.diary.note(`graphics back after ${Math.round(performance.now() - began)} ms`);
+  }
+  private where() { return `${this.state} at ${Math.round(this.sim.progress)} m, ${this.q.name}`; }
+
   /** Everything is ready and drawn: go. */
   run() {
     this.bindInput(this.renderer.domElement);
@@ -161,6 +183,14 @@ class Game {
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.bloom = new UnrealBloomPass(new THREE.Vector2(4, 4), 0.42, 0.62, 0.95);
     this.composer.addPass(this.bloom); this.composer.addPass(new OutputPass());
+  }
+  /**
+   * Settle for lower quality. Everything goes on being drawn to the same kind of buffer, even once there is no glow to add:
+   * drawing straight to the screen instead would need every program made again, a stop of several seconds on a phone.
+   */
+  private lower(q: Quality) {
+    this.q = q; if (this.bloom) this.bloom.enabled = q.bloom; if (!q.bloom) this.ropes.forEach((r) => { r.spill = 0.16; });
+    this.resize(); this.diary.note(`down to ${q.name}, ${this.where()}`);
   }
 
   private resize() {
@@ -495,7 +525,8 @@ class Game {
   private loop = (now: number) => {
     requestAnimationFrame(this.loop);
     const raw = (now - this.last) / 1000; this.last = now;
-    if (this.paused) return;
+    if (this.paused || this.lost) return;
+    if (raw > 0.3 && raw < 60 && !document.hidden) this.diary.note(`stalled ${Math.round(raw * 1000)} ms, ${this.where()}`);
     this.tick(clamp(raw, 0, 0.05)); this.render(); this.watchFrames(raw);
   };
 
@@ -507,11 +538,7 @@ class Game {
     const mid = [...this.frames].sort((a, b) => a - b)[50]; this.frames = [];
     // The first thing to go is a little sharpness; only then the effects themselves.
     if (mid > 1 / 45 && this.q.name === 'high' && this.q.pixelRatio > 1.3) { this.q = { ...this.q, pixelRatio: 1.3 }; this.resize(); return; }
-    if (mid > 1 / 45 && this.q.name !== 'low') {
-      this.q = this.q.name === 'high' ? LEVELS.medium : LEVELS.low;
-      if (!this.q.bloom) this.setupComposer();
-      this.resize();
-    }
+    if (mid > 1 / 45 && this.q.name !== 'low') this.lower(this.q.name === 'high' ? LEVELS.medium : LEVELS.low);
   }
   /** Debug: run ahead without rendering every frame. */
   skip(seconds: number) { for (let i = 0; i < seconds * 60; i++) this.tick(1 / 60); this.render(); return this.stats(); }

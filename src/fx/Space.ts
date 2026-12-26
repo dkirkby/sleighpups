@@ -38,10 +38,10 @@ export class Place {
 const tmp = new THREE.Vector3();
 
 /** An echo of a place, different in each ear. `rays` are [seconds, level, side] for the first clear reflections. */
-function room(c: BaseAudioContext, seconds: number, fall: number, density: number, dull: number, rays: [number, number, number][], seed: number) {
-  const rate = c.sampleRate, n = Math.floor(seconds * rate), b = c.createBuffer(2, n, rate), rnd = mulberry32(seed);
+function room(rate: number, seconds: number, fall: number, density: number, dull: number, rays: [number, number, number][], seed: number) {
+  const n = Math.floor(seconds * rate), b = [new Float32Array(n), new Float32Array(n)], rnd = mulberry32(seed);
   for (let ch = 0; ch < 2; ch++) {
-    const d = b.getChannelData(ch); let low = 0;
+    const d = b[ch]; let low = 0;
     for (let i = 0; i < n; i++) {
       const t = i / rate, k = dull + (1 - dull) * Math.exp(-t * 6); // loses its highs as it goes
       low += ((rnd() * 2 - 1) * Math.exp(-t * fall) * Math.min(1, t / 0.02) * density - low) * k; d[i] = low;
@@ -54,17 +54,25 @@ function room(c: BaseAudioContext, seconds: number, fall: number, density: numbe
   return b;
 }
 
+/** Working the two echoes out takes a phone a good fraction of a second, so it can be done ahead of time. */
+let made: { rate: number; open: Float32Array<ArrayBuffer>[]; rock: Float32Array<ArrayBuffer>[] } | undefined;
+export function echoes(rate: number) {
+  if (made?.rate === rate) return made;
+  return (made = { rate,
+    // Fresh snow soaks up nearly everything; what comes back is the far side of the valley.
+    open: room(rate, 2.4, 2.6, 0.32, 0.1, [[0.17, 1.6, -0.8], [0.29, 1.4, 0.9], [0.47, 1.1, -0.4], [0.71, 0.8, 0.6], [1.02, 0.5, -0.7]], 3),
+    // Bare rock a few metres to either side: quick, bright slaps from left and right.
+    rock: room(rate, 1.1, 5.5, 0.6, 0.45, [[0.011, 2.4, 1], [0.016, 2.2, -1], [0.027, 1.8, -0.9], [0.034, 1.7, 1], [0.052, 1.2, 0.8], [0.063, 1.1, -0.8], [0.09, 0.8, 0.5]], 8) });
+}
+
 /** Everything heard is somewhere: this keeps track of where, relative to the camera, and of the echo around it. */
 export class Space {
   private wet: GainNode; private open: GainNode; private rock: GainNode; private rockIn: ConvolverNode; private near = false; private quiet = 0; private places: Place[] = [];
   private ear = new THREE.Matrix4();
   constructor(readonly c: BaseAudioContext, out: AudioNode) {
     this.wet = c.createGain(); this.wet.channelCount = 1; this.wet.channelCountMode = 'explicit';
-    const hall = (b: AudioBuffer) => { const v = c.createConvolver(), g = c.createGain(); v.buffer = b; v.connect(g).connect(out); return { v, g }; };
-    // Fresh snow soaks up nearly everything; what comes back is the far side of the valley.
-    const open = hall(room(c, 2.4, 2.6, 0.32, 0.1, [[0.17, 1.6, -0.8], [0.29, 1.4, 0.9], [0.47, 1.1, -0.4], [0.71, 0.8, 0.6], [1.02, 0.5, -0.7]], 3));
-    // Bare rock a few metres to either side: quick, bright slaps from left and right.
-    const rock = hall(room(c, 1.1, 5.5, 0.6, 0.45, [[0.011, 2.4, 1], [0.016, 2.2, -1], [0.027, 1.8, -0.9], [0.034, 1.7, 1], [0.052, 1.2, 0.8], [0.063, 1.1, -0.8], [0.09, 0.8, 0.5]], 8));
+    const hall = (d: Float32Array<ArrayBuffer>[]) => { const v = c.createConvolver(), g = c.createGain(), b = c.createBuffer(2, d[0].length, c.sampleRate); d.forEach((x, ch) => b.copyToChannel(x, ch)); v.buffer = b; v.connect(g).connect(out); return { v, g }; };
+    const ready = echoes(c.sampleRate), open = hall(ready.open), rock = hall(ready.rock);
     this.open = open.g; this.rock = rock.g; this.rockIn = rock.v; this.wet.connect(open.v); this.rock.gain.value = 0;
   }
   /** A spot to play things from into `to`, for good or for `seconds`. */

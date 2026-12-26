@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { BELLS, Ring, STRAPS } from '../physics/Bells';
 import { Bus, Mixer } from './Mixer';
-import { Place, Space } from './Space';
+import { echoes, Place, Space } from './Space';
 import callUrl from '../assets/owls/great-horned-owl-call.mp3';
 import duetUrl from '../assets/owls/great-horned-owl-duet.mp3';
 import yelpsUrl from '../assets/dogs/yelps.mp3';
@@ -36,6 +36,9 @@ export function strike(rate: number, f: number, hard: boolean) {
   }
   let top = 0; for (const x of d) top = Math.max(top, Math.abs(x)); for (let i = 0; i < d.length; i++) d[i] /= top; return d;
 }
+/** Every bell struck softly and hard. Kept, because it takes a phone a while. */
+let struck: { rate: number; notes: Float32Array<ArrayBuffer>[][] } | undefined;
+const strikes = (rate: number) => (struck?.rate === rate ? struck : (struck = { rate, notes: BRASS.map((f) => [false, true].map((hard) => strike(rate, f, hard))) })).notes;
 /** Pitch of each dog's bark: Bear, Daisy, LuLu. */
 const VOICE = [0.88, 1.05, 1.28];
 /** Loudness of a yelp at the hardest knock. Gentler ones fall off with the force. */
@@ -60,6 +63,9 @@ export class AudioEngine {
   muted = false;
   private meters: AnalyserNode[] = [];
 
+  /** Work out ahead of time what the first tap would otherwise have to wait for. Nearly every device runs at 48 kHz. */
+  prepare(rate = 48000) { strikes(rate); echoes(rate); }
+
   private held = false;
   /** Silence everything mid-note while the game is paused, and pick up where it left off. */
   hold(on: boolean) { this.held = on; if (this.ctx) void (on ? this.ctx.suspend() : this.ctx.resume()); }
@@ -81,7 +87,7 @@ export class AudioEngine {
 
     const { space, at } = this, { bus } = mix; this.body = space.place(bus.jolts, at.sled); this.dogs = at.dogs.map((d) => space.place(bus.life, d)); this.straps = at.straps.map((s) => space.place(bus.life, s, undefined, 0.35));
     this.carve = at.flanks.map((r, i) => { const b = this.bed('bandpass', 2400, 0.7, 0.4 + i * 1.3); b.g.connect(space.place(bus.bed, r, undefined, 0.12).in); return b; });
-    this.brass = BRASS.map((f) => [false, true].map((hard) => { const d = strike(c.sampleRate, f, hard), b = c.createBuffer(1, d.length, c.sampleRate); b.copyToChannel(d, 0); return b; }) as [AudioBuffer, AudioBuffer]);
+    this.brass = strikes(c.sampleRate).map((pair) => pair.map((d) => { const b = c.createBuffer(1, d.length, c.sampleRate); b.copyToChannel(d, 0); return b; }) as [AudioBuffer, AudioBuffer]);
     this.load(callUrl, (b) => { this.owls.call = b; }); this.load(duetUrl, (b) => { this.owls.duet = b; }); this.load(yelpsUrl, (b) => { this.cries = b; });
     document.addEventListener('visibilitychange', () => { if (document.hidden) void c.suspend(); else if (!this.held) void c.resume(); });
   }
